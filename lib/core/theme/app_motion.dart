@@ -1,7 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Motion values from `rules-for-the-ui.md`.
+/// Motion values from `docs/ui-rules.md`.
 ///
 /// Standard durations are 150–250 ms, entrances ease out, moving objects ease
 /// in and out, and exits run about 20% faster than entrances. Nothing bounces.

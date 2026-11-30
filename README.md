@@ -2,7 +2,9 @@
 
 A community-centered information system for electric vehicle owner communities in the Philippines. Flutter app for iOS and Android.
 
-Built from the community-centered revision of the thesis proposal (modules M1 to M5). It runs on a Supabase backend, or on bundled sample data when started without backend settings. Google Maps Platform is not connected yet.
+Requirements come from the approved EVyahe proposal: six modules (M1 to M6) and features F1 to F32. A read-only copy for developers is kept outside this repository in `~/Desktop/EVyahe Thesis/Proposal Reference/EVyahe-Proposal.md`. The app runs on a Supabase backend, or on bundled sample data when started without backend settings. Google Maps Platform is not connected yet.
+
+Developer docs are in `docs/`: `codebase-assessment.md` (feature status against F1 to F32 and the prioritized roadmap) and `ui-rules.md` (motion and interaction rules). Design references (screenshots and icon sources) are in `../design-references/`.
 
 ## Run
 
@@ -49,13 +51,18 @@ Inside a module, functions are switched with text tabs (bold label, short pink l
 
 ## Modules
 
-| Module | Where | What it covers |
-|---|---|---|
-| M1 Community & Tribe Management | `lib/features/community` | Create communities and tribes, join requests and approval, leader/officer/member roles, verification requirement, membership criteria |
-| M2 Community Engagement & Governance | `lib/features/engagement` | Announcements, tagged discussions and Q&A, reviews, helpfulness votes, proposals and polls (single and ranked choice, deadline, quorum), Community Voice concern board and position summaries, content reports |
-| M3 Events & Group Trips | `lib/features/events` (shown inside Community) | Month calendar, create events with an optional announcement, RSVP with vehicle and starting battery level, route check with one planned charging stop |
-| M4 EV Charging & Services | `lib/features/route`, `lib/features/charging` | Map with ranked compatible stations, trip planning with up to two charging stops, a safety reserve, detours and alternatives, round-trip range check, status reports and queue check-ins, service directory with tribe recommendations, cost comparison |
-| M5 Admin & Community Insights | `lib/features/admin`, `lib/features/provider` | Approvals, owner verification, moderation queue, reference data, audit log, leader dashboard, provider listings |
+The six modules of the approved proposal, and where each lives. Code comments still use the earlier five-module numbering in places; the table below is the reference.
+
+| Module | Features | Where | What it covers |
+|---|---|---|---|
+| M1 EV Charging and Routes | F1–F4 | `lib/features/route`, `lib/features/charging/station_detail_screen.dart`, `tools_screens.dart` (range and trip checks) | Ranked compatible stations, status reports and queue check-ins, round-trip range check, trip planning with up to two charging stops and a safety reserve, hand-off to Google Maps |
+| M2 EV After Sales Market | F5–F9 | `lib/features/charging/services_screen.dart`, `provider_detail_screen.dart`, `lib/features/provider` | Cross-brand directory of verified providers and sellers, search and filters, provider listings, tribe recommendations |
+| M3 EV Community | F10–F14 | `lib/features/engagement/discussion_screens.dart`, reviews in `lib/features/shared` | Tagged discussions and Q&A, replies, station and provider reviews, helpfulness votes, verified-owner labels, content reports |
+| M4 Community Engagement Hub | F15–F20 | `lib/features/community`, `lib/features/events`, `lib/features/engagement/proposal_screens.dart`, `voice_screens.dart` | Communities and tribes with roles, join requests, announcements, events with each attendee's vehicle and a route check, proposals and polls, concern board and concern summaries |
+| M5 Analytics | F21–F27 | `tools_screens.dart` (cost comparison), `lib/features/admin/insights_screen.dart` | Home, public charging and fuel cost comparison; coverage and station reliability on the leader dashboard. Vehicle records and the platform dashboard are not built yet |
+| M6 Admin | F28–F32 | `lib/features/admin` | Roles, approvals of communities and listings, owner verification, moderation queue, reference data, audit log |
+
+See `docs/codebase-assessment.md` for which features are done, partial or missing.
 
 ## Structure
 
@@ -72,7 +79,7 @@ The rules in `lib/domain` have no Flutter or backend dependencies, so they can m
 
 ## EV news
 
-Home shows EV news, Philippine coverage first. It is not part of modules M1 to M5 in the proposal, so the paper needs a line for it.
+Home shows EV news, Philippine coverage first. It is an addition outside modules M1 to M6.
 
 - The Edge Function `supabase/functions/fetch-ev-news` reads the RSS feeds listed in the `news_sources` table and stores each item in `news_articles`. A database schedule runs it every day at 6:00 AM Philippine time (`supabase/schedule_news.sql`).
 - Sources today: Google News (Philippine EV search), CarGuide.PH, Top Gear Philippines and Electrek (world). General motoring feeds are filtered to stories that mention EV terms. To add or drop a source, edit `news_sources`.
@@ -107,7 +114,7 @@ The user picks a start (current location by default) and a destination, and sets
 
 With Google Maps connected, only the distances and times change: Routes API Compute Routes gives the road route, traffic-aware time and alternatives; Route Matrix gives the distances to candidate stations along it; Places (with EV charging options) can add stations EVYAHE does not list. The stop rules above stay as they are. The paid calls belong in one Supabase Edge Function so the key never ships in the app; `stations_near_line` in the schema already finds stations near a route.
 
-**Paper conflicts.** The 9 November proposal states one charging stop at most, no separate safety reserve, and no turn-by-turn navigation. This version plans up to two stops (`EstimatedRouteService.maxStops`), keeps a configurable reserve, and has a simulated built-in navigation view. The limitations section needs updating, or `maxStops` set back to 1 and the reserve to 0.
+The approved proposal allows up to two charging stops for trips (`EstimatedRouteService.maxStops`) and one planned stop for event route checks. Turn-by-turn navigation is handed to Google Maps; the built-in navigation view is a simulation.
 
 ## Google and Apple sign-in
 
@@ -125,7 +132,7 @@ The app runs in one of two modes, chosen at build time:
 - **Sample data** (default): no backend, a sample account picker, data resets on restart.
 - **Supabase**: email sign-in and registration, records loaded from the database, every action saved to it.
 
-The project `evyahe` (Singapore region) already has the six migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
+The project `evyahe` (Singapore region) already has the seven migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
 
 1. Create a project at supabase.com, or get access to the existing one.
 2. In the SQL editor, run these files in order (skip if using the existing project):
@@ -135,6 +142,7 @@ The project `evyahe` (Singapore region) already has the six migrations, the seed
    - `supabase/migrations/20261117000004_news.sql` (news tables and sources), then deploy `supabase/functions/fetch-ev-news` and run `supabase/schedule_news.sql`
    - `supabase/migrations/20261117000005_profile_settings.sql` (username, photo, charging, notification and privacy preferences; the `avatars` storage bucket and its policies)
    - `supabase/migrations/20261120000006_privacy_rules.sql` (private membership lists, secret ballots and private RSVPs; see below)
+   - `supabase/migrations/20261130000007_server_notifications_and_guards.sql` (notifications created by database triggers, ballot validation, RSVP and vote guards, event capacity)
    - `supabase/seed.sql` (sample vehicles, stations, providers and reference data)
 3. Copy `supabase.example.json` to `supabase.json` and fill in the project URL and publishable key from Project Settings > API. `supabase.json` is ignored by git.
 4. Run the app with the settings:
@@ -168,9 +176,9 @@ The app loads these three functions with the tables (`remoteFunctions` in `row_m
 
 Known limits of this first version:
 
-- Notifications are inserted by the app, so a signed-in user could send arbitrary ones. Moving them to database triggers closes that.
-- Event capacity is checked in the app only.
-- All visible records load at once (PostgREST returns at most 1,000 rows per table by default). Fine at thesis scale; paginate later.
+- Notifications are created by database triggers from the action that causes them; users cannot write notifications for each other. The app adds them locally only in sample-data mode.
+- Ballots are validated against their poll, RSVPs and votes cannot be moved to another event or poll, and event capacity is enforced in the database.
+- All visible records load at once (PostgREST returns at most 1,000 rows per table by default). Fine at test scale; paginate before the tables grow.
 - Privacy preferences (hide my vehicle, hide my name on station reports) are applied by the app. Profiles stay readable to every signed-in user at the database level, so a determined user could still read them.
 - Profile photos go to the public `avatars` bucket (2 MB, images only). Each user can write only inside a folder named after their own id; anyone with the link can view a photo.
 - Changing the password asks for the current one and signs in with it first, then sets the new one.
@@ -180,11 +188,11 @@ Known limits of this first version:
 
 - **Supabase Storage** for concern photos and ownership proof. Storage is used for profile photos only.
 - **Google Maps Platform**. The station map is a schematic placeholder, and road distance and travel time are estimated from straight-line distance (`Geo` in `lib/domain/charging_rules.dart`).
-- **Device location**. The driver location is a fixed point in Makati.
+- **Device location**. The driver location is a fixed point in Poblacion, Makati (`SeedData.userPlace`).
 - **Photo and document upload** for concern evidence and ownership proof. Profile photos can be uploaded, changed and removed (`image_picker`, gallery only).
 
 Station, provider, vehicle and rate records in `lib/data/seed_data.dart` are illustrative placeholders, not collected data.
 
 ## Design
 
-Palette: sky blue `#87CEEB`, white `#FFFFFF`, hot pink `#FF69B4` (`lib/core/theme/app_colors.dart`). Motion follows `rules-for-the-ui.md` (`lib/core/theme/app_motion.dart`) and respects the device's reduce-motion setting.
+Palette: sky blue `#87CEEB`, white `#FFFFFF`, hot pink `#FF69B4` (`lib/core/theme/app_colors.dart`). Motion follows `docs/ui-rules.md` (`lib/core/theme/app_motion.dart`) and respects the device's reduce-motion setting.
