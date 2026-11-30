@@ -249,6 +249,7 @@ class Announcement {
     required this.body,
     required this.createdAt,
     this.pinned = false,
+    this.eventId,
   });
 
   final String id;
@@ -258,6 +259,9 @@ class Announcement {
   final String body;
   final DateTime createdAt;
   bool pinned;
+
+  /// The event this announcement was posted for, if any.
+  final String? eventId;
 }
 
 class Reply {

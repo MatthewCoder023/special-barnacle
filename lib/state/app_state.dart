@@ -386,13 +386,16 @@ class AppState extends ChangeNotifier {
     if (!canManage(c)) return;
     c.joinRequests.remove(userId);
     final row = _membership(c, userId);
-    _push((r) => r.delete('join_requests', row));
     if (approve) {
       c.members[userId] = GroupRole.member;
       c.joinedAt[userId] = now;
+      // Admit first, then remove the request: the server treats a request
+      // removed without a membership as declined and notifies the user.
       _push((r) => r.insert('community_members', row));
+      _push((r) => r.delete('join_requests', row));
       _notify(userId, 'Request approved', 'You are now a member of ${c.name}.');
     } else {
+      _push((r) => r.delete('join_requests', row));
       _notify(
         userId,
         'Request declined',
@@ -654,11 +657,14 @@ class AppState extends ChangeNotifier {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
+  /// Posts an announcement. When [eventId] is set it announces that new
+  /// event, which already notified the members, so no second notice is sent.
   void postAnnouncement(
     Community c,
     String title,
     String body, {
     required bool pinned,
+    String? eventId,
   }) {
     if (!canManage(c)) return;
     final a = Announcement(
@@ -669,11 +675,14 @@ class AppState extends ChangeNotifier {
       body: body,
       pinned: pinned,
       createdAt: now,
+      eventId: eventId,
     );
     announcements.add(a);
     _push((r) => r.insert('announcements', Rows.announcement(a)));
-    for (final id in c.members.keys) {
-      if (id != me.id) _notify(id, 'New announcement', '${c.name}: $title');
+    if (eventId == null) {
+      for (final id in c.members.keys) {
+        if (id != me.id) _notify(id, 'New announcement', '${c.name}: $title');
+      }
     }
     notifyListeners();
   }
@@ -1089,26 +1098,26 @@ class AppState extends ChangeNotifier {
     );
     events.add(e);
     _push((r) => r.insert('events', Rows.event(e)));
+    // Members get one event notice, whether or not it is also announced.
+    for (final id in community.members.keys) {
+      if (id != me.id) {
+        _notify(
+          id,
+          'New event',
+          '${community.name}: $title',
+          kind: NotifyKind.events,
+        );
+      }
+    }
     if (announce) {
-      // The announcement also notifies every member.
       postAnnouncement(
         community,
         'New event: $title',
         '${type.label} on ${fmtDateTime(start)} at ${venue.name}. '
             'Open Events to see the details and RSVP.',
         pinned: false,
+        eventId: e.id,
       );
-    } else {
-      for (final id in community.members.keys) {
-        if (id != me.id) {
-          _notify(
-            id,
-            'New event',
-            '${community.name}: $title',
-            kind: NotifyKind.events,
-          );
-        }
-      }
     }
     notifyListeners();
     return e;
@@ -1379,12 +1388,16 @@ class AppState extends ChangeNotifier {
 
   // ─────────────────────────── Notifications ───────────────────────────
 
+  /// Delivers a notification on sample data. With a backend the database
+  /// creates notifications itself from the action that causes them, so the
+  /// app sends none (users cannot write notifications for each other).
   void _notify(
     String userId,
     String title,
     String body, {
     NotifyKind kind = NotifyKind.community,
   }) {
+    if (isRemote) return;
     // Seeded directory entries have no owner to notify.
     if (userId.isEmpty) return;
     // Respect the recipient's notification preferences. Account notices
@@ -1400,8 +1413,6 @@ class AppState extends ChangeNotifier {
     notifications.add(
       AppNotification(userId: userId, title: title, body: body, at: now),
     );
-    final row = {'user_id': userId, 'title': title, 'body': body};
-    _push((r) => r.insert('notifications', row));
   }
 
   List<AppNotification> get myNotifications =>

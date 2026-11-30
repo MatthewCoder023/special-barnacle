@@ -118,6 +118,26 @@ void main() {
       expect(t.winner, 1);
       expect(t.rounds, 2);
     });
+
+    test('invalid ballots are left out instead of breaking the count', () {
+      final single = VotingRules.tally(poll(ranked: false, votes: {
+        'a': [1],
+        'b': [1],
+        'bad index': [99],
+        'negative': [-1],
+        'two picks': [0, 2],
+      }));
+      expect(single.totalVotes, 2);
+      expect(single.winner, 1);
+
+      final ranked = VotingRules.tally(poll(ranked: true, votes: {
+        'a': [2, 0, 1],
+        'repeat': [0, 0, 1],
+        'bad index': [1, 7],
+      }));
+      expect(ranked.totalVotes, 1);
+      expect(ranked.winner, 2);
+    });
   });
 
   group('EventRules', () {

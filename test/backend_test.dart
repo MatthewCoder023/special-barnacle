@@ -86,12 +86,18 @@ class FakeStore implements RemoteStore {
   final writes = <(String op, String table, Map<String, dynamic> data)>[];
   bool isSignedIn = false;
 
+  /// Who signs in; the member by default.
+  String user = _me;
+
+  /// Rows added to the standard tables, for tests that need them.
+  Map<String, List<Row>> extra = {};
+
   /// Table whose writes fail, to exercise the error path.
   String? rejectTable;
   int loads = 0;
 
   @override
-  String? get userId => isSignedIn ? _me : null;
+  String? get userId => isSignedIn ? user : null;
 
   @override
   Future<void> signIn(String email, String password) async {
@@ -137,7 +143,9 @@ class FakeStore implements RemoteStore {
   @override
   Future<RemoteSnapshot> load() async {
     loads++;
-    return buildSnapshot(_tables());
+    final tables = _tables();
+    extra.forEach((table, rows) => tables[table] = [...?tables[table], ...rows]);
+    return buildSnapshot(tables);
   }
 
   Future<void> _record(String op, String table, Map<String, dynamic> data) async {
@@ -347,6 +355,57 @@ void main() {
       expect(demo.isRemote, isFalse);
       demo.setBattery(40);
       expect(demo.recommendation, isNotNull);
+    });
+  });
+
+  group('server-side notifications', () {
+    late FakeStore store;
+    late AppState state;
+
+    setUp(() async {
+      // Signed in as the leader, with one pending request to the closed group.
+      store = FakeStore()
+        ..user = _leader
+        ..extra = {
+          'join_requests': [
+            {'community_id': _closedGroup, 'user_id': _me, 'created_at': _stamp},
+          ],
+        };
+      state = AppState.remote(store);
+      await state.signInWithPassword('rafael@example.com', 'correct-horse');
+    });
+
+    test('the app never writes notifications; the database sends them', () async {
+      final group = state.communityById(_community)!;
+      state.postAnnouncement(group, 'Hello', 'Body', pinned: false);
+      state.closeProposal(state.proposals.single, 'B wins');
+      await _settle();
+      expect([for (final w in store.writes) w.$2], isNot(contains('notifications')));
+      expect(state.notifications, isEmpty);
+    });
+
+    test('approving admits the member before removing the request', () async {
+      final closed = state.communityById(_closedGroup)!;
+      state.decideRequest(closed, _me, approve: true);
+      await _settle();
+      expect([for (final w in store.writes) '${w.$1} ${w.$2}'],
+          ['insert community_members', 'delete join_requests']);
+    });
+
+    test('an event announcement is linked to its event', () async {
+      final e = state.createEvent(
+        community: state.communityById(_community)!,
+        title: 'Meetup',
+        type: EventType.meetup,
+        description: '',
+        start: state.now.add(const Duration(days: 3)),
+        venue: const Place('BGC', 14.55, 121.05),
+        capacity: 10,
+        visibility: EventVisibility.community,
+      );
+      await _settle();
+      final announcement = store.writes.firstWhere((w) => w.$2 == 'announcements');
+      expect(announcement.$3['event_id'], e.id);
     });
   });
 }

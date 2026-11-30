@@ -142,8 +142,18 @@ class Tally {
 class VotingRules {
   VotingRules._();
 
+  /// Whether [b] is a ballot the poll can count: every index is one of the
+  /// poll's options, none repeats, and a single-choice poll has one. The
+  /// server enforces the same rule; this keeps a bad record from breaking
+  /// the count for everyone.
+  static bool isValidBallot(Proposal p, List<int> b) =>
+      b.isNotEmpty &&
+      b.every((o) => o >= 0 && o < p.options.length) &&
+      b.toSet().length == b.length &&
+      (p.ranked || b.length == 1);
+
   static Tally tally(Proposal p) {
-    final ballots = p.ballots.where((b) => b.isNotEmpty).toList();
+    final ballots = p.ballots.where((b) => isValidBallot(p, b)).toList();
     final first = List<int>.filled(p.options.length, 0);
     for (final b in ballots) {
       first[b.first]++;

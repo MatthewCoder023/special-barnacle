@@ -170,6 +170,7 @@ RemoteSnapshot buildSnapshot(Map<String, List<Row>> tables) {
         body: r['body'] as String,
         pinned: r['pinned'] as bool? ?? false,
         createdAt: _time(r['created_at']),
+        eventId: r['event_id'] as String?,
       ),
   ];
 
@@ -502,6 +503,7 @@ class Rows {
     'title': a.title,
     'body': a.body,
     'pinned': a.pinned,
+    if (a.eventId != null) 'event_id': a.eventId,
   };
 
   static Row discussion(Discussion d) => {
