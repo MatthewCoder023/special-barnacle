@@ -94,7 +94,7 @@ class _SearchScreenState extends State<SearchScreen> {
         if (q.isEmpty)
           const EmptyState(
             icon: 'search',
-            title: 'Search EVYAHE',
+            title: 'Search EVyahe',
             message: 'Type a name, city, brand or service.',
           )
         else if (results.isEmpty)
@@ -117,7 +117,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 child: Row(
                   children: [
-                    AppIcon(r.$1, size: 18, color: AppColors.skyDeep),
+                    AppIcon(r.$1, size: 18, color: AppColors.cyanDeep),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

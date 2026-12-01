@@ -40,7 +40,7 @@ class ProfileScreen extends StatelessWidget {
       ],
       children: [
         AppCard(
-          color: AppColors.sky,
+          color: AppColors.cyanLight,
           padding: const EdgeInsets.all(18),
           child: Row(
             children: [
@@ -72,7 +72,7 @@ class ProfileScreen extends StatelessWidget {
                           height: 28,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: AppColors.pink,
+                            color: AppColors.teal,
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: AppColors.white,
@@ -82,7 +82,7 @@ class ProfileScreen extends StatelessWidget {
                           child: const AppIcon(
                             'camera',
                             size: 13,
-                            color: AppColors.white,
+                            color: AppColors.navy,
                           ),
                         ),
                       ),
@@ -108,7 +108,7 @@ class ProfileScreen extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        Tag(me.role.label, tone: Tone.pink),
+                        Tag(me.role.label, tone: Tone.teal),
                         if (me.isVerified)
                           const Tag(
                             'Verified owner',
@@ -133,7 +133,7 @@ class ProfileScreen extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 12),
                   child: NoticeBox(
                     'Finish your profile: ${steps.join(', ').toLowerCase()}.',
-                    tone: Tone.pink,
+                    tone: Tone.teal,
                     icon: 'profile',
                   ),
                 ),
@@ -222,8 +222,8 @@ class ProfileScreen extends StatelessWidget {
         const SizedBox(height: 14),
         Text(
           state.isRemote
-              ? 'EVYAHE · pull down on any tab to reload.'
-              : 'EVYAHE · sample data for development.',
+              ? 'EVyahe · pull down on any tab to reload.'
+              : 'EVyahe · sample data for development.',
           textAlign: TextAlign.center,
           style: text.bodySmall,
         ),
@@ -311,7 +311,7 @@ class _MenuRow extends StatelessWidget {
             AppIcon(
               icon,
               size: 19,
-              color: danger ? AppColors.danger : AppColors.skyDeep,
+              color: danger ? AppColors.danger : AppColors.cyanDeep,
             ),
             const SizedBox(width: 14),
             Expanded(

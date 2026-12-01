@@ -255,11 +255,11 @@ class EventCalendar extends StatelessWidget {
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     color: isSelected
-                                        ? AppColors.sky
+                                        ? AppColors.cyan
                                         : Colors.transparent,
                                     border: isToday && !isSelected
                                         ? Border.all(
-                                            color: AppColors.sky,
+                                            color: AppColors.cyan,
                                             width: 1.4,
                                           )
                                         : null,
@@ -311,7 +311,7 @@ class _EventDot extends StatelessWidget {
       width: 5,
       height: 5,
       decoration: const BoxDecoration(
-        color: AppColors.pink,
+        color: AppColors.teal,
         shape: BoxShape.circle,
       ),
     );
@@ -335,7 +335,7 @@ class _Arrow extends StatelessWidget {
         height: 34,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: AppColors.skySoft,
+          color: AppColors.cyanSoft,
           borderRadius: BorderRadius.circular(11),
         ),
         child: AppIcon(icon, size: 16),
@@ -366,7 +366,7 @@ class EventCard extends StatelessWidget {
               width: 54,
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: AppColors.skySoft,
+                color: AppColors.cyanSoft,
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Column(
@@ -376,7 +376,7 @@ class EventCard extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.skyDeep,
+                      color: AppColors.cyanDeep,
                     ),
                   ),
                   Text(
@@ -416,7 +416,7 @@ class EventCard extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      Tag(e.type.label, tone: Tone.pink),
+                      Tag(e.type.label, tone: Tone.teal),
                       Tag(
                         '${e.attendeeCount} of ${e.capacity} going',
                         tone: Tone.neutral,

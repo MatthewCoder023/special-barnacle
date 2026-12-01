@@ -63,7 +63,7 @@ class ProviderHomeScreen extends StatelessWidget {
                 icon: 'star',
                 value: reviews.isEmpty ? '–' : average.toStringAsFixed(1),
                 label: 'Average rating',
-                pink: true,
+                accent: true,
               ),
             ),
             const SizedBox(width: 10),
@@ -107,7 +107,7 @@ class ProviderHomeScreen extends StatelessWidget {
                               child: AppIcon(
                                 'edit',
                                 size: 17,
-                                color: AppColors.skyDeep,
+                                color: AppColors.cyanDeep,
                               ),
                             ),
                           ),
@@ -141,7 +141,7 @@ class ProviderHomeScreen extends StatelessWidget {
                         if (p.recommendedBy.isNotEmpty)
                           Tag(
                             'Recommended by ${plural(p.recommendedBy.length, 'tribe')}',
-                            tone: Tone.pink,
+                            tone: Tone.teal,
                             icon: 'flag',
                           ),
                       ],

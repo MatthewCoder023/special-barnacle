@@ -210,7 +210,7 @@ class SeedData {
       ),
       AppUser(
         id: 'u8',
-        name: 'EVYAHE Admin',
+        name: 'EVyahe Admin',
         role: PlatformRole.admin,
         region: 'Research team',
       ),

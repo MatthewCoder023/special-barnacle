@@ -80,7 +80,7 @@ class _PressableState extends State<Pressable> {
   }
 }
 
-enum AppButtonKind { primary, sky, soft, ghost, danger }
+enum AppButtonKind { primary, cyan, soft, ghost, danger }
 
 class AppButton extends StatelessWidget {
   const AppButton({
@@ -103,10 +103,10 @@ class AppButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = switch (kind) {
-      AppButtonKind.primary => (AppColors.pink, AppColors.white),
-      AppButtonKind.sky => (AppColors.sky, AppColors.ink),
-      AppButtonKind.soft => (AppColors.skySoft, AppColors.ink),
-      AppButtonKind.ghost => (Colors.transparent, AppColors.skyDeep),
+      AppButtonKind.primary => (AppColors.teal, AppColors.navy),
+      AppButtonKind.cyan => (AppColors.cyan, AppColors.ink),
+      AppButtonKind.soft => (AppColors.cyanSoft, AppColors.ink),
+      AppButtonKind.ghost => (Colors.transparent, AppColors.cyanDeep),
       AppButtonKind.danger => (AppColors.dangerSoft, AppColors.danger),
     };
     return Pressable(
@@ -118,12 +118,16 @@ class AppButton extends StatelessWidget {
           vertical: small ? 9 : 14,
         ),
         decoration: BoxDecoration(
-          color: bg,
+          // Primary buttons carry the logo's teal-to-cyan sweep.
+          color: kind == AppButtonKind.primary ? null : bg,
+          gradient: kind == AppButtonKind.primary
+              ? AppColors.brandGradient
+              : null,
           borderRadius: BorderRadius.circular(small ? 12 : 16),
           boxShadow: kind == AppButtonKind.primary && onTap != null
               ? [
                   BoxShadow(
-                    color: AppColors.pink.withValues(alpha: 0.28),
+                    color: AppColors.cyan.withValues(alpha: 0.28),
                     blurRadius: 16,
                     offset: const Offset(0, 6),
                   ),
@@ -185,7 +189,7 @@ class IconSquare extends StatelessWidget {
           Glass(
             radius: 16,
             blur: 14,
-            tint: filled ? AppColors.sky : AppColors.white,
+            tint: filled ? AppColors.cyanLight : AppColors.white,
             opacity: filled ? 0.78 : 0.6,
             child: SizedBox(
               width: 44,
@@ -201,7 +205,7 @@ class IconSquare extends StatelessWidget {
                 width: 9,
                 height: 9,
                 decoration: BoxDecoration(
-                  color: AppColors.pink,
+                  color: AppColors.teal,
                   shape: BoxShape.circle,
                   border: Border.all(color: AppColors.white, width: 1.5),
                 ),
@@ -242,11 +246,11 @@ class AppCard extends StatelessWidget {
   }
 }
 
-enum Tone { sky, pink, success, warning, danger, neutral }
+enum Tone { cyan, teal, success, warning, danger, neutral }
 
 /// Small label pill. The text always carries the meaning; color only supports.
 class Tag extends StatelessWidget {
-  const Tag(this.label, {super.key, this.tone = Tone.sky, this.icon});
+  const Tag(this.label, {super.key, this.tone = Tone.cyan, this.icon});
 
   final String label;
   final Tone tone;
@@ -255,8 +259,8 @@ class Tag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = switch (tone) {
-      Tone.sky => (AppColors.skySoft, AppColors.skyDeep),
-      Tone.pink => (AppColors.pinkSoft, AppColors.pinkDeep),
+      Tone.cyan => (AppColors.cyanSoft, AppColors.cyanDeep),
+      Tone.teal => (AppColors.tealSoft, AppColors.tealDeep),
       Tone.success => (AppColors.successSoft, AppColors.success),
       Tone.warning => (AppColors.warningSoft, AppColors.warning),
       Tone.danger => (AppColors.dangerSoft, AppColors.danger),
@@ -290,7 +294,7 @@ class Tag extends StatelessWidget {
 }
 
 /// Selectable option, used for filters and choices in forms. It has no
-/// outline: the selected one gets a soft sky wash and heavier type.
+/// outline: the selected one gets a soft cyan wash and heavier type.
 class ChoicePill extends StatelessWidget {
   const ChoicePill({
     super.key,
@@ -316,8 +320,8 @@ class ChoicePill extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: selected
-                ? AppColors.sky.withValues(alpha: 0.45)
-                : AppColors.sky.withValues(alpha: 0),
+                ? AppColors.cyan.withValues(alpha: 0.2)
+                : AppColors.cyan.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(11),
           ),
           child: AnimatedDefaultTextStyle(
@@ -418,7 +422,7 @@ class _TextTab extends StatelessWidget {
                 height: 3,
                 width: selected ? 22 : 0,
                 decoration: BoxDecoration(
-                  color: AppColors.pink,
+                  color: AppColors.teal,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -507,7 +511,7 @@ class SegmentedTabs extends StatelessWidget {
                       width: 30,
                       height: 3,
                       decoration: BoxDecoration(
-                        color: AppColors.pink,
+                        color: AppColors.teal,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -527,14 +531,14 @@ class Avatar extends StatelessWidget {
     this.initials, {
     super.key,
     this.size = 40,
-    this.pink = false,
+    this.accent = false,
     this.imageUrl,
     this.imageBytes,
   });
 
   final String initials;
   final double size;
-  final bool pink;
+  final bool accent;
 
   /// Profile photo, from the network or from memory. Initials show while it
   /// loads, when there is none, or when it fails.
@@ -548,7 +552,7 @@ class Avatar extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: pink ? AppColors.pinkSoft : AppColors.skySoft,
+        color: accent ? AppColors.tealSoft : AppColors.cyanSoft,
         shape: BoxShape.circle,
       ),
       child: Text(
@@ -556,7 +560,7 @@ class Avatar extends StatelessWidget {
         style: TextStyle(
           fontSize: size * 0.36,
           fontWeight: FontWeight.w700,
-          color: pink ? AppColors.pinkDeep : AppColors.skyDeep,
+          color: accent ? AppColors.tealDeep : AppColors.cyanDeep,
         ),
       ),
     );
@@ -611,7 +615,7 @@ class SectionHeader extends StatelessWidget {
                 child: Text(
                   action!,
                   style: const TextStyle(
-                    color: AppColors.pinkDeep,
+                    color: AppColors.tealDeep,
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
                   ),
@@ -632,14 +636,14 @@ class StatTile extends StatelessWidget {
     required this.value,
     required this.label,
     this.onTap,
-    this.pink = false,
+    this.accent = false,
   });
 
   final String icon;
   final String value;
   final String label;
   final VoidCallback? onTap;
-  final bool pink;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
@@ -653,13 +657,13 @@ class StatTile extends StatelessWidget {
             height: 34,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: pink ? AppColors.pinkSoft : AppColors.skySoft,
+              color: accent ? AppColors.tealSoft : AppColors.cyanSoft,
               shape: BoxShape.circle,
             ),
             child: AppIcon(
               icon,
               size: 17,
-              color: pink ? AppColors.pinkDeep : AppColors.skyDeep,
+              color: accent ? AppColors.tealDeep : AppColors.cyanDeep,
             ),
           ),
           const SizedBox(height: 8),
@@ -708,10 +712,10 @@ class EmptyState extends StatelessWidget {
             height: 56,
             alignment: Alignment.center,
             decoration: const BoxDecoration(
-              color: AppColors.skySoft,
+              color: AppColors.cyanSoft,
               shape: BoxShape.circle,
             ),
-            child: AppIcon(icon, size: 24, color: AppColors.skyDeep),
+            child: AppIcon(icon, size: 24, color: AppColors.cyanDeep),
           ),
           const SizedBox(height: 14),
           Text(
@@ -774,7 +778,7 @@ class NoticeBox extends StatelessWidget {
   const NoticeBox(
     this.text, {
     super.key,
-    this.tone = Tone.sky,
+    this.tone = Tone.cyan,
     this.icon = 'info',
   });
 
@@ -785,11 +789,11 @@ class NoticeBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = switch (tone) {
-      Tone.pink => (AppColors.pinkSoft, AppColors.pinkDeep),
+      Tone.teal => (AppColors.tealSoft, AppColors.tealDeep),
       Tone.success => (AppColors.successSoft, AppColors.success),
       Tone.warning => (AppColors.warningSoft, AppColors.warning),
       Tone.danger => (AppColors.dangerSoft, AppColors.danger),
-      _ => (AppColors.skySoft, AppColors.skyDeep),
+      _ => (AppColors.cyanSoft, AppColors.cyanDeep),
     };
     return Container(
       width: double.infinity,
@@ -877,13 +881,13 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
 
 /// Simple horizontal bars for dashboards and poll results.
 class BarList extends StatelessWidget {
-  const BarList({super.key, required this.items, this.pinkIndex});
+  const BarList({super.key, required this.items, this.accentIndex});
 
   /// Label and value pairs.
   final List<(String, num)> items;
 
   /// Index of the bar to highlight, if any.
-  final int? pinkIndex;
+  final int? accentIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -920,7 +924,7 @@ class BarList extends StatelessWidget {
                   borderRadius: BorderRadius.circular(6),
                   child: Container(
                     height: 8,
-                    color: AppColors.skySoft,
+                    color: AppColors.cyanSoft,
                     alignment: Alignment.centerLeft,
                     child: AnimatedFractionallySizedBox(
                       duration: AppMotion.of(context, AppMotion.slow),
@@ -930,7 +934,9 @@ class BarList extends StatelessWidget {
                           : (items[i].$2 / max).clamp(0, 1).toDouble(),
                       heightFactor: 1,
                       child: Container(
-                        color: i == pinkIndex ? AppColors.pink : AppColors.sky,
+                        color: i == accentIndex
+                            ? AppColors.teal
+                            : AppColors.cyan,
                       ),
                     ),
                   ),
@@ -966,7 +972,7 @@ class Stars extends StatelessWidget {
                 child: AppIcon(
                   'star',
                   size: size,
-                  color: i <= rating.round() ? AppColors.pink : AppColors.line,
+                  color: i <= rating.round() ? AppColors.teal : AppColors.line,
                 ),
               ),
             ),

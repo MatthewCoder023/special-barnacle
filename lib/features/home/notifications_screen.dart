@@ -49,7 +49,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               padding: const EdgeInsets.only(bottom: 10),
               child: AppCard(
                 color: _unread.contains(n)
-                    ? AppColors.skyMist
+                    ? AppColors.cyanMist
                     : AppColors.white,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -60,7 +60,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         'notifications',
                         size: 18,
                         color: _unread.contains(n)
-                            ? AppColors.pinkDeep
+                            ? AppColors.tealDeep
                             : AppColors.inkFaint,
                       ),
                     ),
@@ -78,7 +78,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 ),
                               ),
                               if (_unread.contains(n))
-                                const Tag('New', tone: Tone.pink),
+                                const Tag('New', tone: Tone.teal),
                             ],
                           ),
                           const SizedBox(height: 2),

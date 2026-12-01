@@ -283,7 +283,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             Text(
                               _chooseRole ? 'Done' : 'Change',
                               style: const TextStyle(
-                                color: AppColors.pinkDeep,
+                                color: AppColors.tealDeep,
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
                               ),
@@ -308,12 +308,12 @@ class _AuthScreenState extends State<AuthScreen> {
                               ),
                               decoration: BoxDecoration(
                                 color: role == _role
-                                    ? AppColors.skySoft
+                                    ? AppColors.cyanSoft
                                     : AppColors.white.withValues(alpha: 0.7),
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
                                   color: role == _role
-                                      ? AppColors.sky
+                                      ? AppColors.cyan
                                       : AppColors.white,
                                 ),
                               ),
@@ -338,7 +338,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                     const AppIcon(
                                       'check',
                                       size: 18,
-                                      color: AppColors.skyDeep,
+                                      color: AppColors.cyanDeep,
                                     ),
                                 ],
                               ),
@@ -396,7 +396,7 @@ class _ProviderButton extends StatelessWidget {
                   height: 24,
                   alignment: Alignment.center,
                   decoration: const BoxDecoration(
-                    color: AppColors.skySoft,
+                    color: AppColors.cyanSoft,
                     shape: BoxShape.circle,
                   ),
                   child: Text(
@@ -404,7 +404,7 @@ class _ProviderButton extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.skyDeep,
+                      color: AppColors.cyanDeep,
                     ),
                   ),
                 ),

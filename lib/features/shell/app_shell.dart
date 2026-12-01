@@ -51,7 +51,7 @@ class _AppShellState extends State<AppShell> {
 
   static const _community = AppTab('community', 'Community');
   static const _route = AppTab('route', 'Route');
-  static const _home = AppTab('home', 'Home');
+  static const _home = AppTab('home', 'Home', prominent: true);
   static const _services = AppTab('wrench', 'Services');
   static const _profile = AppTab('profile', 'Profile');
 
@@ -111,6 +111,17 @@ class _AppShellState extends State<AppShell> {
       });
     }
     final tabs = _tabs(role);
+    // Another screen asked for a route ("Route here"): show the Route tab,
+    // which plans it.
+    final routeRequest = context.select<AppState, Place?>(
+      (s) => s.routeRequest,
+    );
+    final routeTab = tabs.indexWhere((t) => t.$1.label == _route.label);
+    if (routeRequest != null && routeTab >= 0 && _index != routeTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _index = routeTab);
+      });
+    }
     final duration = AppMotion.of(context, AppMotion.standard);
     return Scaffold(
       extendBody: true,

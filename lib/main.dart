@@ -1,7 +1,12 @@
+import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart'
+    show MapboxOptions;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'core/config/mapbox_config.dart';
+
 import 'core/theme/app_colors.dart';
+import 'core/widgets/brand.dart';
 import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
 import 'data/remote/supabase_store.dart';
@@ -11,6 +16,12 @@ import 'state/app_state.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // With a Mapbox token the Route tab shows Mapbox maps; without one it
+  // draws a schematic map. See docs/mapbox-setup.md.
+  if (MapboxConfig.isConfigured) {
+    MapboxOptions.setAccessToken(MapboxConfig.accessToken);
+  }
 
   // With Supabase settings the app uses the backend; without them it runs on
   // the bundled sample data. See README.md.
@@ -31,7 +42,7 @@ class EvyaheApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'EVYAHE',
+      title: 'EVyahe',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       home: const _Root(),
@@ -75,8 +86,17 @@ class _Loading extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(color: AppColors.sky),
-            SizedBox(height: 16),
+            BrandLogo(size: 30),
+            SizedBox(height: 28),
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                color: AppColors.cyan,
+                strokeWidth: 2.5,
+              ),
+            ),
+            SizedBox(height: 14),
             Text(
               'Loading your communities',
               style: TextStyle(color: AppColors.inkSoft),

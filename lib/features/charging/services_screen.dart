@@ -52,7 +52,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
       subtitle: 'Service and parts directory',
       children: [
         AppCard(
-          color: AppColors.sky,
+          color: AppColors.cyanLight,
           onTap: () => pushScreen(context, const CostComparisonScreen()),
           child: Row(
             children: [
@@ -101,7 +101,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
           ),
         ),
         Text(
-          'A cross-brand directory. EVYAHE does not process bookings, payments or warranty claims.',
+          'A cross-brand directory. EVyahe does not process bookings, payments or warranty claims.',
           style: text.bodySmall,
         ),
       ],
@@ -162,7 +162,7 @@ class ProviderCard extends StatelessWidget {
                 if (p.recommendedBy.isNotEmpty)
                   Tag(
                     'Recommended by ${plural(p.recommendedBy.length, 'tribe')}',
-                    tone: Tone.pink,
+                    tone: Tone.teal,
                     icon: 'flag',
                   ),
                 if (count > 0)

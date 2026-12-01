@@ -47,7 +47,7 @@ class _DestinationField extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: AppColors.skyMist,
+          color: AppColors.cyanMist,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.line),
         ),
@@ -235,18 +235,11 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
       bottom: plan == null || plan.result == TripResult.notFeasible
           ? null
           : AppButton(
-              label: stop == null
-                  ? 'Open navigation in Google Maps'
-                  : 'Open navigation with the stop',
+              label: 'Plan this route',
               icon: 'route',
               expand: true,
-              onTap: () => openDirections(
-                context,
-                dest!.lat,
-                dest.lng,
-                viaLat: stop?.lat,
-                viaLng: stop?.lng,
-              ),
+              // The Route tab plans the road route and its charging stops.
+              onTap: () => routeInApp(context, dest!),
             ),
       children: [
         const _StartLine(),
@@ -279,7 +272,7 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
                     AppCard(
                       color: switch (plan.result) {
                         TripResult.direct => AppColors.successSoft,
-                        TripResult.withStop => AppColors.skySoft,
+                        TripResult.withStop => AppColors.cyanSoft,
                         TripResult.notFeasible => AppColors.dangerSoft,
                       },
                       border: false,
@@ -310,7 +303,7 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
                               'info',
                               v.hasEngine
                                   ? 'No single stop near the route covers it on electricity; your engine can extend the range.'
-                                  : 'No compatible station within 2 km of the route can be reached and still get you to the destination. EVYAHE plans one stop at most.',
+                                  : 'No compatible station within 2 km of the route can be reached and still get you to the destination. EVyahe plans one stop at most.',
                               color: AppColors.ink,
                             ),
                         ],
@@ -328,7 +321,7 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
                           children: [
                             const Tag(
                               'Suggested charging stop',
-                              tone: Tone.pink,
+                              tone: Tone.teal,
                               icon: 'charging',
                             ),
                             const SizedBox(height: 10),
@@ -368,7 +361,7 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
                             lat: stop.lat,
                             lng: stop.lng,
                             label: stop.name,
-                            tone: Tone.pink,
+                            tone: Tone.teal,
                           ),
                           MapPin(
                             lat: dest.lat,
@@ -485,7 +478,7 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                         borderRadius: BorderRadius.circular(6),
                         child: Container(
                           height: 9,
-                          color: AppColors.skySoft,
+                          color: AppColors.cyanSoft,
                           alignment: Alignment.centerLeft,
                           child: AnimatedFractionallySizedBox(
                             duration: AppMotion.of(context, AppMotion.fast),
@@ -499,7 +492,7 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                                     .toDouble(),
                             heightFactor: 1,
                             child: Container(
-                              color: i == 2 ? AppColors.pink : AppColors.sky,
+                              color: i == 2 ? AppColors.teal : AppColors.cyan,
                             ),
                           ),
                         ),

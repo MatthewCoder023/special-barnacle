@@ -1,5 +1,7 @@
 # EVyahe Codebase Assessment
 
+> Update 2026-12-01: the map, search and routing use Mapbox, not Google Maps Platform, and the Google Maps hand-off was removed (navigation stays in the Route tab). See `docs/mapbox-setup.md`. The rest of this assessment is as written on 2026-11-30.
+
 Date: 30 November 2026
 Scope: the Flutter app in `evyahe/` (about 21,000 lines of Dart in 47 files), the Supabase backend in `evyahe/supabase/` (6 migrations, seed data, 1 Edge Function) and the live Supabase project `evyahe`.
 Measured against: the approved proposal (six modules, features F1 to F32, Capstone 1 and 2 split in Section 3.12).

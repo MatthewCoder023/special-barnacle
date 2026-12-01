@@ -148,7 +148,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           hint: 'e.g. Makati, Metro Manila',
         ),
         Text(
-          'EVYAHE keeps only what its features use: your name on posts, and your city for regional communities.',
+          'EVyahe keeps only what its features use: your name on posts, and your city for regional communities.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
@@ -201,7 +201,7 @@ class VehicleScreen extends StatelessWidget {
       children: [
         Builder(
           builder: (anchor) => AppCard(
-            color: AppColors.sky,
+            color: AppColors.cyanLight,
             onTap: () => _choose(anchor),
             child: Row(
               children: [
@@ -345,7 +345,7 @@ class VehicleScreen extends StatelessWidget {
                   AppButton(
                     label: 'Submit proof of ownership',
                     icon: 'document',
-                    kind: AppButtonKind.sky,
+                    kind: AppButtonKind.cyan,
                     small: true,
                     onTap: () {
                       state.submitVerification();
@@ -476,7 +476,7 @@ class _MyActivityScreenState extends State<MyActivityScreen> {
                                 AppIcon(
                                   c.isTribe ? 'flag' : 'community',
                                   size: 18,
-                                  color: AppColors.skyDeep,
+                                  color: AppColors.cyanDeep,
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
@@ -502,7 +502,7 @@ class _MyActivityScreenState extends State<MyActivityScreen> {
                                 Tag(
                                   state.roleIn(c)?.label ?? 'Member',
                                   tone: state.canManage(c)
-                                      ? Tone.pink
+                                      ? Tone.teal
                                       : Tone.neutral,
                                 ),
                               ],
@@ -531,7 +531,7 @@ class _MyActivityScreenState extends State<MyActivityScreen> {
                             icon: 'star',
                             value: '${reviews.length}',
                             label: 'Reviews',
-                            pink: true,
+                            accent: true,
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -629,7 +629,7 @@ class _ActivityRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
         children: [
-          AppIcon(icon, size: 17, color: AppColors.skyDeep),
+          AppIcon(icon, size: 17, color: AppColors.cyanDeep),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

@@ -170,6 +170,29 @@ class SupabaseStore implements RemoteStore {
   });
 
   @override
+  Future<Map<String, List<Map<String, dynamic>>>> loadStationActivity() =>
+      _guard(() async {
+        final results = await Future.wait([
+          for (final table in stationActivityTables)
+            _client.from(table).select(),
+        ]);
+        return {
+          for (var i = 0; i < stationActivityTables.length; i++)
+            stationActivityTables[i]: results[i],
+        };
+      });
+
+  @override
+  Future<Map<String, dynamic>> callFunction(
+    String name,
+    Map<String, dynamic> body,
+  ) => _guard(() async {
+    final response = await _client.functions.invoke(name, body: body);
+    final data = response.data;
+    return data is Map ? Map<String, dynamic>.from(data) : {};
+  });
+
+  @override
   Future<void> insert(String table, Map<String, dynamic> row) =>
       _guard(() => _client.from(table).insert(row));
 
@@ -201,6 +224,16 @@ class SupabaseStore implements RemoteStore {
             ? 'You do not have permission to do that.'
             : e.message,
       );
+    } on FunctionException catch (e) {
+      // Edge Functions reply with {"error": "..."} when they refuse.
+      final details = e.details;
+      throw RemoteException(
+        details is Map && details['error'] is String
+            ? details['error'] as String
+            : 'The server could not complete that request.',
+      );
+    } on RemoteException {
+      rethrow;
     } catch (_) {
       throw RemoteException(
         'Could not reach the server. Check your connection and try again.',

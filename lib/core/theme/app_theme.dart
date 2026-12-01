@@ -21,12 +21,12 @@ class AppTheme {
   static ThemeData light() {
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: AppColors.sky,
+          seedColor: AppColors.cyan,
           brightness: Brightness.light,
         ).copyWith(
-          primary: AppColors.sky,
+          primary: AppColors.cyan,
           onPrimary: AppColors.ink,
-          secondary: AppColors.pink,
+          secondary: AppColors.teal,
           onSecondary: AppColors.white,
           surface: AppColors.white,
           onSurface: AppColors.ink,
@@ -82,7 +82,7 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.skyMist,
+        fillColor: AppColors.cyanMist,
         hintStyle: text.bodyMedium?.copyWith(color: AppColors.inkFaint),
         labelStyle: text.bodyMedium?.copyWith(color: AppColors.inkSoft),
         contentPadding: const EdgeInsets.symmetric(
@@ -91,13 +91,13 @@ class AppTheme {
         ),
         border: _inputBorder(AppColors.line),
         enabledBorder: _inputBorder(AppColors.line),
-        focusedBorder: _inputBorder(AppColors.sky, width: 1.6),
+        focusedBorder: _inputBorder(AppColors.cyan, width: 1.6),
       ),
       sliderTheme: base.sliderTheme.copyWith(
-        activeTrackColor: AppColors.sky,
-        inactiveTrackColor: AppColors.skySoft,
-        thumbColor: AppColors.pink,
-        overlayColor: AppColors.pink.withValues(alpha: 0.12),
+        activeTrackColor: AppColors.cyan,
+        inactiveTrackColor: AppColors.cyanSoft,
+        thumbColor: AppColors.teal,
+        overlayColor: AppColors.teal.withValues(alpha: 0.12),
         trackHeight: 6,
         tickMarkShape: SliderTickMarkShape.noTickMark,
       ),
@@ -105,7 +105,7 @@ class AppTheme {
         thumbColor: WidgetStateProperty.all(AppColors.white),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? AppColors.pink
+              ? AppColors.teal
               : AppColors.line,
         ),
         trackOutlineColor: WidgetStateProperty.all(Colors.transparent),

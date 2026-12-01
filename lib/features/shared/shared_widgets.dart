@@ -37,7 +37,7 @@ class TabPage extends StatelessWidget {
       // With a backend, pulling down reloads the records.
       child: state.isRemote
           ? RefreshIndicator(
-              color: AppColors.pinkDeep,
+              color: AppColors.tealDeep,
               onRefresh: state.refresh,
               child: list,
             )
@@ -150,7 +150,7 @@ class AuthorLine extends StatelessWidget {
         ],
         if (role == GroupRole.leader || role == GroupRole.officer) ...[
           const SizedBox(width: 6),
-          Tag(role!.label, tone: Tone.pink),
+          Tag(role!.label, tone: Tone.teal),
         ],
         const SizedBox(width: 8),
         Text(timeAgo(at), style: Theme.of(context).textTheme.bodySmall),
@@ -187,7 +187,7 @@ class HelpfulButton extends StatelessWidget {
         duration: AppMotion.of(context, AppMotion.fast),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: mine ? AppColors.pinkSoft : AppColors.skyMist,
+          color: mine ? AppColors.tealSoft : AppColors.cyanMist,
           borderRadius: BorderRadius.circular(999),
         ),
         child: Row(
@@ -196,7 +196,7 @@ class HelpfulButton extends StatelessWidget {
             AppIcon(
               'thumb',
               size: 14,
-              color: mine ? AppColors.pinkDeep : AppColors.inkSoft,
+              color: mine ? AppColors.tealDeep : AppColors.inkSoft,
             ),
             const SizedBox(width: 6),
             Text(
@@ -204,7 +204,7 @@ class HelpfulButton extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: mine ? AppColors.pinkDeep : AppColors.inkSoft,
+                color: mine ? AppColors.tealDeep : AppColors.inkSoft,
               ),
             ),
           ],
@@ -316,8 +316,8 @@ class RouteStrip extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 color: AppColors.white,
                 child: via == null
-                    ? const AppIcon('car', size: 22, color: AppColors.pink)
-                    : Tag('Stop: $via', tone: Tone.pink, icon: 'charging'),
+                    ? const AppIcon('car', size: 22, color: AppColors.teal)
+                    : Tag('Stop: $via', tone: Tone.teal, icon: 'charging'),
               ),
             ],
           ),
@@ -338,10 +338,10 @@ class _Dot extends StatelessWidget {
       width: 12,
       height: 12,
       decoration: BoxDecoration(
-        color: filled ? AppColors.pink : AppColors.white,
+        color: filled ? AppColors.teal : AppColors.white,
         shape: BoxShape.circle,
         border: Border.all(
-          color: filled ? AppColors.pink : AppColors.inkFaint,
+          color: filled ? AppColors.teal : AppColors.inkFaint,
           width: 2,
         ),
       ),
@@ -374,7 +374,7 @@ class MapPin {
     required this.lat,
     required this.lng,
     required this.label,
-    this.tone = Tone.sky,
+    this.tone = Tone.cyan,
     this.onTap,
   });
 
@@ -387,9 +387,9 @@ class MapPin {
 
 /// Schematic map of stations around the driver.
 ///
-/// This stands in for the Google Maps view in the proposal, which needs a
-/// Maps Platform key. It places pins by latitude and longitude so the screens
-/// and interactions are already in place when the real map replaces it.
+/// A compact preview for detail screens (trip check, event routes). It
+/// places pins by latitude and longitude without loading map tiles; the
+/// Route tab has the full Mapbox map.
 class StationMap extends StatelessWidget {
   const StationMap({
     super.key,
@@ -502,9 +502,9 @@ class _PinDot extends StatelessWidget {
     final color = switch (tone) {
       Tone.success => AppColors.success,
       Tone.danger => AppColors.danger,
-      Tone.pink => AppColors.pink,
+      Tone.teal => AppColors.teal,
       Tone.neutral => AppColors.inkFaint,
-      _ => AppColors.skyDeep,
+      _ => AppColors.cyanDeep,
     };
     return Container(
       width: 30,
@@ -534,7 +534,7 @@ class _MapPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = AppColors.skySoft);
+    canvas.drawRect(Offset.zero & size, Paint()..color = AppColors.cyanSoft);
     final road = Paint()
       ..color = AppColors.white
       ..strokeWidth = 7
@@ -556,7 +556,7 @@ class _MapPainter extends CustomPainter {
     }
     if (route.length > 1) {
       final line = Paint()
-        ..color = AppColors.pink
+        ..color = AppColors.teal
         ..strokeWidth = 3
         ..strokeCap = StrokeCap.round;
       for (var i = 0; i < route.length - 1; i++) {

@@ -114,7 +114,7 @@ class EventDetailScreen extends StatelessWidget {
           spacing: 6,
           runSpacing: 6,
           children: [
-            Tag(e.type.label, tone: Tone.pink),
+            Tag(e.type.label, tone: Tone.teal),
             Tag(e.visibility.label, tone: Tone.neutral),
             if (e.cancelled) const Tag('Cancelled', tone: Tone.danger),
             if (mine != null && !e.cancelled)
@@ -177,7 +177,7 @@ class EventDetailScreen extends StatelessWidget {
                         lat: stop.lat,
                         lng: stop.lng,
                         label: stop.name,
-                        tone: Tone.pink,
+                        tone: Tone.teal,
                       ),
                     MapPin(
                       lat: e.venue.lat,
@@ -210,7 +210,7 @@ class EventDetailScreen extends StatelessWidget {
                           ? 'Choose a charging stop'
                           : 'Change charging stop',
                       icon: 'charging',
-                      kind: AppButtonKind.sky,
+                      kind: AppButtonKind.cyan,
                       small: true,
                       onTap: () => _chooseStop(anchor, e),
                     ),
@@ -473,11 +473,11 @@ class _RsvpFormState extends State<_RsvpForm> {
       children: [
         const FieldLabel('Attending vehicle'),
         AppCard(
-          color: AppColors.skyMist,
+          color: AppColors.cyanMist,
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              const AppIcon('car', color: AppColors.skyDeep),
+              const AppIcon('car', color: AppColors.cyanDeep),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(

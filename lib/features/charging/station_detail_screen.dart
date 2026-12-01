@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
@@ -13,28 +12,12 @@ import '../../domain/charging_rules.dart';
 import '../../state/app_state.dart';
 import '../shared/shared_widgets.dart';
 
-/// Opens Google Maps directions to a point. Navigation itself stays in
-/// Google Maps, as the proposal specifies.
-Future<void> openDirections(
-  BuildContext context,
-  double lat,
-  double lng, {
-  double? viaLat,
-  double? viaLng,
-  List<Place> via = const [],
-}) async {
-  final stops = [
-    if (viaLat != null && viaLng != null) '$viaLat,$viaLng',
-    for (final p in via) '${p.lat},${p.lng}',
-  ];
-  final waypoints = stops.isEmpty ? '' : '&waypoints=${stops.join('%7C')}';
-  final uri = Uri.parse(
-    'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng$waypoints',
-  );
-  final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  if (!ok && context.mounted) {
-    showToast(context, 'Could not open Google Maps.', success: false);
-  }
+/// Plans a route to [destination] in the Route tab, which uses Mapbox road
+/// routing and picks charging stops for the driver's vehicle, and closes the
+/// screens opened above the tabs.
+void routeInApp(BuildContext context, Place destination) {
+  context.read<AppState>().requestRoute(destination);
+  Navigator.of(context).popUntil((r) => r.isFirst);
 }
 
 /// M4: one station with its reference data, latest status report, the
@@ -81,10 +64,10 @@ class StationDetailScreen extends StatelessWidget {
     return DetailScaffold(
       title: 'Station',
       bottom: AppButton(
-        label: 'Open navigation in Google Maps',
+        label: 'Route here',
         icon: 'route',
         expand: true,
-        onTap: () => openDirections(context, s.lat, s.lng),
+        onTap: () => routeInApp(context, Place(s.name, s.lat, s.lng)),
       ),
       children: [
         Text(s.name, style: text.headlineMedium),
@@ -93,7 +76,7 @@ class StationDetailScreen extends StatelessWidget {
         const SizedBox(height: 14),
         if (option != null) ...[
           AppCard(
-            color: option.passes ? AppColors.skySoft : AppColors.warningSoft,
+            color: option.passes ? AppColors.cyanSoft : AppColors.warningSoft,
             border: false,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -227,7 +210,7 @@ class StationDetailScreen extends StatelessWidget {
                     child: _QueueCount(
                       value: waiting.length,
                       label: 'Waiting',
-                      pink: true,
+                      accent: true,
                     ),
                   ),
                 ],
@@ -268,7 +251,7 @@ class StationDetailScreen extends StatelessWidget {
                             Expanded(
                               child: AppButton(
                                 label: 'I am charging',
-                                kind: AppButtonKind.sky,
+                                kind: AppButtonKind.cyan,
                                 small: true,
                                 onTap: () {
                                   state.checkIn(s, charging: true);
@@ -285,7 +268,7 @@ class StationDetailScreen extends StatelessWidget {
                               Expanded(
                                 child: AppButton(
                                   label: 'Now charging',
-                                  kind: AppButtonKind.sky,
+                                  kind: AppButtonKind.cyan,
                                   small: true,
                                   onTap: () => state.checkIn(s, charging: true),
                                 ),
@@ -340,12 +323,12 @@ class _QueueCount extends StatelessWidget {
   const _QueueCount({
     required this.value,
     required this.label,
-    this.pink = false,
+    this.accent = false,
   });
 
   final int value;
   final String label;
-  final bool pink;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
@@ -360,7 +343,7 @@ class _QueueCount extends StatelessWidget {
             style: TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,
-              color: pink ? AppColors.pinkDeep : AppColors.ink,
+              color: accent ? AppColors.tealDeep : AppColors.ink,
             ),
           ),
         ),

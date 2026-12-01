@@ -55,7 +55,7 @@ class _AdminScreenState extends State<AdminScreen> {
                 icon: 'verified',
                 value: '${state.pendingVerifications.length}',
                 label: 'Verifications',
-                pink: true,
+                accent: true,
                 onTap: () => setState(() => _tab = 1),
               ),
             ),

@@ -84,7 +84,7 @@ class _ConcernCardState extends State<ConcernCard> {
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: mine ? AppColors.pink : AppColors.pinkSoft,
+                      color: mine ? AppColors.teal : AppColors.tealSoft,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Column(
@@ -93,7 +93,7 @@ class _ConcernCardState extends State<ConcernCard> {
                           '+${k.supporters.length}',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: mine ? AppColors.white : AppColors.pinkDeep,
+                            color: mine ? AppColors.navy : AppColors.tealDeep,
                           ),
                         ),
                         Text(
@@ -101,7 +101,7 @@ class _ConcernCardState extends State<ConcernCard> {
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: mine ? AppColors.white : AppColors.pinkDeep,
+                            color: mine ? AppColors.navy : AppColors.tealDeep,
                           ),
                         ),
                       ],
@@ -137,7 +137,7 @@ class _ConcernCardState extends State<ConcernCard> {
                               width: double.infinity,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: AppColors.skyMist,
+                                color: AppColors.cyanMist,
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(color: AppColors.line),
                               ),
@@ -308,7 +308,7 @@ class _ConcernFormState extends State<_ConcernForm> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               margin: const EdgeInsets.only(bottom: 14),
               decoration: BoxDecoration(
-                color: AppColors.skyMist,
+                color: AppColors.cyanMist,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AppColors.line),
               ),
@@ -531,7 +531,7 @@ class _CompileSummaryScreenState extends State<CompileSummaryScreen> {
                 icon: 'community',
                 value: '${supporters.length}',
                 label: 'Members affected',
-                pink: true,
+                accent: true,
               ),
             ),
             const SizedBox(width: 10),
@@ -566,7 +566,7 @@ class _CompileSummaryScreenState extends State<CompileSummaryScreen> {
           )
         else
           AppCard(
-            color: AppColors.skyMist,
+            color: AppColors.cyanMist,
             child: Text(body, style: const TextStyle(fontSize: 13.5)),
           ),
       ],
@@ -609,11 +609,11 @@ class SummaryScreen extends StatelessWidget {
           children: [
             Tag(s.category),
             Tag(plural(s.concernCount, 'concern'), tone: Tone.neutral),
-            Tag(plural(s.supportCount, 'supporter'), tone: Tone.pink),
+            Tag(plural(s.supportCount, 'supporter'), tone: Tone.teal),
           ],
         ),
         const SizedBox(height: 16),
-        AppCard(color: AppColors.skyMist, child: Text(s.text)),
+        AppCard(color: AppColors.cyanMist, child: Text(s.text)),
       ],
     );
   }

@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Evyahe</string>
+	<string>EVyahe</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -23,6 +23,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>EVYAHE uses your location to show nearby charging stations, plan routes from where you are and follow your progress while you drive.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>EVYAHE uses a photo you choose as your profile picture.</string>
 	<key>CFBundleName</key>

@@ -56,7 +56,7 @@ class DiscussionCard extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       Tag(d.topic),
-                      if (d.isQuestion) const Tag('Question', tone: Tone.pink),
+                      if (d.isQuestion) const Tag('Question', tone: Tone.teal),
                       if (d.vehicleModel != null)
                         Tag(d.vehicleModel!, tone: Tone.neutral, icon: 'car'),
                     ],
@@ -179,7 +179,7 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
           runSpacing: 6,
           children: [
             Tag(d.topic),
-            if (d.isQuestion) const Tag('Question', tone: Tone.pink),
+            if (d.isQuestion) const Tag('Question', tone: Tone.teal),
             if (d.vehicleModel != null)
               Tag(d.vehicleModel!, tone: Tone.neutral, icon: 'car'),
           ],

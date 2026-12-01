@@ -2,7 +2,7 @@
 
 A community-centered information system for electric vehicle owner communities in the Philippines. Flutter app for iOS and Android.
 
-Requirements come from the approved EVyahe proposal: six modules (M1 to M6) and features F1 to F32. A read-only copy for developers is kept outside this repository in `~/Desktop/EVyahe Thesis/Proposal Reference/EVyahe-Proposal.md`. The app runs on a Supabase backend, or on bundled sample data when started without backend settings. Google Maps Platform is not connected yet.
+Requirements come from the approved EVyahe proposal: six modules (M1 to M6) and features F1 to F32. A read-only copy for developers is kept outside this repository in `~/Desktop/EVyahe Thesis/Proposal Reference/EVyahe-Proposal.md`. The app runs on a Supabase backend, or on bundled sample data when started without backend settings. Maps, place search and road routing use Mapbox, limited to Luzon (setup: `docs/mapbox-setup.md`).
 
 Developer docs are in `docs/`: `codebase-assessment.md` (feature status against F1 to F32 and the prioritized roadmap) and `ui-rules.md` (motion and interaction rules). Design references (screenshots and icon sources) are in `../design-references/`.
 
@@ -33,7 +33,7 @@ Moving the whole project to a folder outside iCloud (for example `~/Developer/ev
 
 ## Navigation
 
-Five tabs, icons only, with Home in the middle and shown first. The active tab has a sky disc behind its icon and a small pink dot; each tab keeps its name for screen readers and a long-press tooltip.
+Five tabs, icons only, with Home in the middle and shown first. Home is larger than the others, in a round button with a thin cyan ring that fills with the teal-to-cyan brand gradient while active. The other active tabs get a soft cyan disc and a small navy dot. Each tab keeps its name for screen readers and a long-press tooltip.
 
 | Role | Tabs |
 |---|---|
@@ -41,13 +41,13 @@ Five tabs, icons only, with Home in the middle and shown first. The active tab h
 | Service provider | Listings, Route, **Home**, Services, Profile |
 | Platform administrator | Admin, Community, **Home**, Route, Profile |
 
-- **Home** is the hub: battery and range, quick access to the modules, what is waiting on the user, and the EV news feed.
+- **Home** is the EV news feed under the EVyahe logo, with search and notifications. It has no module shortcuts; the tab bar reaches every module.
 - **Community** holds groups, discovery and events. Events have no tab of their own; each community and tribe also has its own Events tab.
 - **Route** is the map: stations, route planning and the navigation view.
 - **Services** is the service and parts directory plus the cost comparison.
 - **Profile** is the account: photo, name and username, My EV and charging preferences, communities and activity, notification and privacy preferences, password, sign out.
 
-Inside a module, functions are switched with text tabs (bold label, short pink line under the active one), not pills or outlined buttons. `PillRow` and `SegmentedTabs` in `lib/core/widgets/basics.dart` are the only two tab styles. `ChoicePill` is kept for form choices such as a category or tags, not for navigation.
+Inside a module, functions are switched with text tabs (bold label, short teal line under the active one), not pills or outlined buttons. `PillRow` and `SegmentedTabs` in `lib/core/widgets/basics.dart` are the only two tab styles. `ChoicePill` is kept for form choices such as a category or tags, not for navigation.
 
 ## Modules
 
@@ -55,7 +55,7 @@ The six modules of the approved proposal, and where each lives. Code comments st
 
 | Module | Features | Where | What it covers |
 |---|---|---|---|
-| M1 EV Charging and Routes | F1–F4 | `lib/features/route`, `lib/features/charging/station_detail_screen.dart`, `tools_screens.dart` (range and trip checks) | Ranked compatible stations, status reports and queue check-ins, round-trip range check, trip planning with up to two charging stops and a safety reserve, hand-off to Google Maps |
+| M1 EV Charging and Routes | F1–F4 | `lib/features/route`, `lib/features/charging/station_detail_screen.dart`, `tools_screens.dart` (range and trip checks) | Ranked compatible stations, status reports and queue check-ins, round-trip range check, trip planning with up to two charging stops and a safety reserve, "Route here" from stations, providers and trip checks into the Route tab |
 | M2 EV After Sales Market | F5–F9 | `lib/features/charging/services_screen.dart`, `provider_detail_screen.dart`, `lib/features/provider` | Cross-brand directory of verified providers and sellers, search and filters, provider listings, tribe recommendations |
 | M3 EV Community | F10–F14 | `lib/features/engagement/discussion_screens.dart`, reviews in `lib/features/shared` | Tagged discussions and Q&A, replies, station and provider reviews, helpfulness votes, verified-owner labels, content reports |
 | M4 Community Engagement Hub | F15–F20 | `lib/features/community`, `lib/features/events`, `lib/features/engagement/proposal_screens.dart`, `voice_screens.dart` | Communities and tribes with roles, join requests, announcements, events with each attendee's vehicle and a route check, proposals and polls, concern board and concern summaries |
@@ -92,17 +92,14 @@ Home shows EV news, Philippine coverage first. It is an addition outside modules
 |---|---|
 | Stations, connector compatibility, status reports, queue | Real data and rules |
 | Battery, range, safety reserve, charging stops, battery on arrival | Real rules (`lib/domain/route_planner.dart`, `charging_rules.dart`) |
-| Hand-off to Google Maps | Works today |
-| Distances, travel times, charging time | **Estimated** from straight-line distance |
-| The map | **Stand-in**: a schematic grid, not real streets (`lib/features/route/ev_map.dart`) |
-| Movement in the navigation view | **Simulated**, labelled on screen |
-| Destination search | Preset places, stations and providers only |
+| Live queue on the map | Check-ins and status reports reload every 60 s while the Route tab is open |
+| The map | Mapbox Standard style with a Mapbox token; otherwise a schematic grid (`lib/features/route/ev_map.dart`) |
+| Device location | GPS in Luzon; otherwise a fixed point in Makati, explained on screen |
+| Distances, travel times, route lines, turn instructions | Mapbox Directions when signed in (Edge Function `mapbox-directions`); otherwise **estimated** from straight-line distance and labelled |
+| Movement in the navigation view | Follows the device on a road route; otherwise **simulated** and labelled |
+| Destination search | Stations, providers and preset places, plus Mapbox Search Box results with a token |
 
-To connect Google Maps:
-
-1. Replace `EvMapView` with a `GoogleMap` widget from `google_maps_flutter`. It takes the same inputs: markers, route lines and a camera fit.
-2. Implement `RouteService` (`lib/domain/route_planner.dart`) with a class that calls the Routes API through a Supabase Edge Function, so the key stays off the phone, and change the one line at the bottom of that file.
-3. Replace the destination search list with Places Autocomplete.
+See `docs/mapbox-setup.md` for tokens, secrets, limits and pricing.
 
 ### How trips with charging stops are planned
 
@@ -112,9 +109,9 @@ The user picks a start (current location by default) and a destination, and sets
 2. Otherwise it picks a compatible station within 2 km of the remaining route that the vehicle can reach above the reserve and that brings it closer, charges there, and repeats, up to two stops. A charger near the start is allowed (charge before leaving); a charger at the destination is not a stop.
 3. It builds up to three options this way: fewest stops, fastest chargers, and most reliable by recent status reports. Stations reported not working in the last 24 hours go last. Each option shows driving and charging time, extra distance against driving direct, the battery level on reaching each stop and on arrival.
 
-With Google Maps connected, only the distances and times change: Routes API Compute Routes gives the road route, traffic-aware time and alternatives; Route Matrix gives the distances to candidate stations along it; Places (with EV charging options) can add stations EVYAHE does not list. The stop rules above stay as they are. The paid calls belong in one Supabase Edge Function so the key never ships in the app; `stations_near_line` in the schema already finds stations near a route.
+With road routing available (`MapboxRouteService` in `lib/domain/mapbox_routes.dart`), the stop choices above stay the same, and each option is then sent to Mapbox Directions (`driving-traffic`) through the Edge Function. Battery at each stop, charging time, feasibility, detour and total time are recomputed from the road legs, so an option that only worked on straight-line distance is marked not feasible. The Mapbox token stays on the server, and each user is limited to 60 Directions requests an hour.
 
-The approved proposal allows up to two charging stops for trips (`EstimatedRouteService.maxStops`) and one planned stop for event route checks. Turn-by-turn navigation is handed to Google Maps; the built-in navigation view is a simulation.
+The approved proposal allows up to two charging stops for trips (`EstimatedRouteService.maxStops`) and one planned stop for event route checks. The navigation view shows the next Mapbox turn instruction and follows the device location. Navigation stays inside the app; there is no hand-off to another maps app.
 
 ## Google and Apple sign-in
 
@@ -132,7 +129,7 @@ The app runs in one of two modes, chosen at build time:
 - **Sample data** (default): no backend, a sample account picker, data resets on restart.
 - **Supabase**: email sign-in and registration, records loaded from the database, every action saved to it.
 
-The project `evyahe` (Singapore region) already has the seven migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
+The project `evyahe` (Singapore region) already has the eight migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
 
 1. Create a project at supabase.com, or get access to the existing one.
 2. In the SQL editor, run these files in order (skip if using the existing project):
@@ -143,6 +140,7 @@ The project `evyahe` (Singapore region) already has the seven migrations, the se
    - `supabase/migrations/20261117000005_profile_settings.sql` (username, photo, charging, notification and privacy preferences; the `avatars` storage bucket and its policies)
    - `supabase/migrations/20261120000006_privacy_rules.sql` (private membership lists, secret ballots and private RSVPs; see below)
    - `supabase/migrations/20261130000007_server_notifications_and_guards.sql` (notifications created by database triggers, ballot validation, RSVP and vote guards, event capacity)
+   - `supabase/migrations/20261130000008_api_usage.sql` (usage log for the per-user routing limit), then deploy `supabase/functions/mapbox-directions` and set its `MAPBOX_SERVER_TOKEN` secret (see `docs/mapbox-setup.md`)
    - `supabase/seed.sql` (sample vehicles, stations, providers and reference data)
 3. Copy `supabase.example.json` to `supabase.json` and fill in the project URL and publishable key from Project Settings > API. `supabase.json` is ignored by git.
 4. Run the app with the settings:
@@ -182,17 +180,18 @@ Known limits of this first version:
 - Privacy preferences (hide my vehicle, hide my name on station reports) are applied by the app. Profiles stay readable to every signed-in user at the database level, so a determined user could still read them.
 - Profile photos go to the public `avatars` bucket (2 MB, images only). Each user can write only inside a folder named after their own id; anyone with the link can view a photo.
 - Changing the password asks for the current one and signs in with it first, then sets the new one.
-- Station recommendations and trip checks still run in the app. The proposal places them in Edge Functions that call the Google Routes API; `stations_near_line` in the schema is ready for that.
+- Charging-stop choice still uses straight-line distance to pick candidates; only the chosen routes are checked on real roads. `stations_near_line` in the schema could later pick candidates along the road line itself.
+- The navigation view shows turn instructions as text; there is no voice guidance or automatic re-routing when the driver leaves the route.
 
 ## Not connected yet
 
 - **Supabase Storage** for concern photos and ownership proof. Storage is used for profile photos only.
-- **Google Maps Platform**. The station map is a schematic placeholder, and road distance and travel time are estimated from straight-line distance (`Geo` in `lib/domain/charging_rules.dart`).
-- **Device location**. The driver location is a fixed point in Poblacion, Makati (`SeedData.userPlace`).
 - **Photo and document upload** for concern evidence and ownership proof. Profile photos can be uploaded, changed and removed (`image_picker`, gallery only).
 
 Station, provider, vehicle and rate records in `lib/data/seed_data.dart` are illustrative placeholders, not collected data.
 
 ## Design
 
-Palette: sky blue `#87CEEB`, white `#FFFFFF`, hot pink `#FF69B4` (`lib/core/theme/app_colors.dart`). Motion follows `docs/ui-rules.md` (`lib/core/theme/app_motion.dart`) and respects the device's reduce-motion setting.
+Brand: the EVyahe identity guide. Palette: Electric Teal `#00E699`, Energy Cyan `#00B4D8`, Midnight Navy `#0B1120`, Pure White `#FFFFFF`, with derived tints (`lib/core/theme/app_colors.dart`). Teal and cyan are bright, so text on white uses navy or the darker `cyanDeep` and `tealDeep`; primary buttons use the teal-to-cyan gradient with navy text.
+
+Logo and assets are SVGs in `assets/brand/` (the thunderbolt and the "Map Navy" destination pin), drawn by `BrandBolt` and `BrandLogo` in `lib/core/widgets/brand.dart`. The app icon and launch image are rendered from `tool/brand/*.svg`; after changing them, run `flutter test tool/brand/render_icons_test.dart && sh tool/brand/make_icons.sh`. Motion follows `docs/ui-rules.md` (`lib/core/theme/app_motion.dart`) and respects the device's reduce-motion setting.

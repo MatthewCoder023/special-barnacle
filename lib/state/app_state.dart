@@ -1,13 +1,18 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/config/mapbox_config.dart';
+import '../core/location/device_location.dart';
 import '../core/utils/format.dart';
 import '../data/models.dart';
 import '../data/remote/remote_store.dart';
 import '../data/remote/row_mapping.dart';
 import '../data/seed_data.dart';
 import '../domain/charging_rules.dart';
+import '../domain/mapbox_routes.dart';
+import '../domain/route_planner.dart';
 
 /// Single source of app data and actions.
 ///
@@ -92,8 +97,80 @@ class AppState extends ChangeNotifier {
   /// Battery level the driver enters for charging features.
   double batteryPct = 62;
 
-  /// Driver location. A fixed demo point until device location is connected.
-  final Place location = SeedData.userPlace;
+  /// Driver location: the phone's position once the user allows it and is
+  /// in Luzon, otherwise a fixed point in Makati so every feature still
+  /// works (see [locationNote]).
+  Place location = SeedData.userPlace;
+
+  /// True when [location] is the device's real position.
+  bool locationIsLive = false;
+
+  /// A destination another screen asked the Route tab to plan, such as
+  /// "Route here" on a station. The shell switches to Route, and the Route
+  /// tab takes the request with [takeRouteRequest].
+  Place? get routeRequest => _routeRequest;
+  Place? _routeRequest;
+
+  void requestRoute(Place destination) {
+    _routeRequest = destination;
+    notifyListeners();
+  }
+
+  Place? takeRouteRequest() {
+    final request = _routeRequest;
+    _routeRequest = null;
+    return request;
+  }
+
+  LocationAccess? locationAccess;
+  bool _outsideServiceArea = false;
+
+  /// Source of device positions; tests replace it.
+  DeviceLocation deviceLocation = const DeviceLocation();
+  StreamSubscription<Place>? _locationUpdates;
+  bool _locationRequested = false;
+
+  /// Why the location shown is not the device's, or null when it is.
+  String? get locationNote {
+    if (locationIsLive) return null;
+    if (_outsideServiceArea) {
+      return 'You are outside Luzon, so a point in Makati is used.';
+    }
+    return switch (locationAccess) {
+      LocationAccess.denied => 'Location is off for EVyahe, so a point in Makati is used. Allow it in Settings.',
+      LocationAccess.off =>
+        'Location services are off, so a point in Makati is used.',
+      _ => null,
+    };
+  }
+
+  /// Starts following the device location. It asks for permission the first
+  /// time; later calls do nothing.
+  Future<void> useDeviceLocation() async {
+    if (_locationRequested) return;
+    _locationRequested = true;
+    locationAccess = await deviceLocation.request();
+    notifyListeners();
+    if (locationAccess != LocationAccess.granted) return;
+    _locationUpdates = deviceLocation.watch().listen(
+      (p) {
+        // EVYAHE covers Luzon only; elsewhere keep the Makati point.
+        _outsideServiceArea = !MapboxConfig.inLuzon(p.lat, p.lng);
+        locationIsLive = !_outsideServiceArea;
+        location = locationIsLive ? p : SeedData.userPlace;
+        notifyListeners();
+      },
+      onError: (Object _) {
+        // Signal lost: keep the last known position.
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _locationUpdates?.cancel();
+    super.dispose();
+  }
 
   DateTime get now => DateTime.now();
 
@@ -212,6 +289,31 @@ class AppState extends ChangeNotifier {
     } finally {
       loading = false;
       notifyListeners();
+    }
+  }
+
+  /// Plans routes. Signed in to the backend, routes come from Mapbox road
+  /// data through the `mapbox-directions` Edge Function; in sample mode, or
+  /// whenever that fails, they are straight-line estimates.
+  RouteService get routeService {
+    final store = remote;
+    return store == null || store.userId == null
+        ? const EstimatedRouteService()
+        : MapboxRouteService(store.callFunction);
+  }
+
+  /// Reloads only station status reports and check-ins, so live queues stay
+  /// current without reloading everything. Failures are ignored: the next
+  /// refresh tries again and the full reload still reports errors.
+  Future<void> refreshStationActivity() async {
+    final store = remote;
+    if (store == null || store.userId == null || loading) return;
+    try {
+      final rows = await store.loadStationActivity();
+      applyStationActivity(stations, rows);
+      notifyListeners();
+    } on RemoteException {
+      // Keep showing the last known queue.
     }
   }
 

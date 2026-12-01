@@ -3,7 +3,10 @@ import 'dart:typed_data';
 import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/remote/remote_store.dart';
 import 'package:evyahe/data/remote/row_mapping.dart';
+import 'package:evyahe/domain/charging_rules.dart';
 import 'package:evyahe/domain/community_rules.dart';
+import 'package:evyahe/domain/mapbox_routes.dart';
+import 'package:evyahe/domain/route_planner.dart';
 import 'package:evyahe/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -146,6 +149,27 @@ class FakeStore implements RemoteStore {
     final tables = _tables();
     extra.forEach((table, rows) => tables[table] = [...?tables[table], ...rows]);
     return buildSnapshot(tables);
+  }
+
+  @override
+  Future<Map<String, List<Row>>> loadStationActivity() async {
+    activityLoads++;
+    final tables = _tables();
+    extra.forEach((table, rows) => tables[table] = [...?tables[table], ...rows]);
+    return {for (final t in stationActivityTables) t: tables[t] ?? []};
+  }
+
+  /// Replies to [callFunction] by function name; a missing reply fails.
+  Map<String, Map<String, dynamic>> functionReplies = {};
+  final calls = <(String name, Map<String, dynamic> body)>[];
+  int activityLoads = 0;
+
+  @override
+  Future<Map<String, dynamic>> callFunction(String name, Map<String, dynamic> body) async {
+    calls.add((name, body));
+    final reply = functionReplies[name];
+    if (reply == null) throw RemoteException('Function $name is not available.');
+    return reply;
   }
 
   Future<void> _record(String op, String table, Map<String, dynamic> data) async {
@@ -406,6 +430,42 @@ void main() {
       await _settle();
       final announcement = store.writes.firstWhere((w) => w.$2 == 'announcements');
       expect(announcement.$3['event_id'], e.id);
+    });
+  });
+
+  group('live queue and routing', () {
+    late FakeStore store;
+    late AppState state;
+
+    setUp(() async {
+      store = FakeStore();
+      state = AppState.remote(store);
+      await state.signInWithPassword('mika@example.com', 'correct-horse');
+    });
+
+    test('queue refresh reloads only check-ins and status reports', () async {
+      final loadsBefore = store.loads;
+      store.extra = {
+        'check_ins': [
+          {
+            'station_id': _station,
+            'user_id': _leader,
+            'charging': false,
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          },
+        ],
+      };
+      await state.refreshStationActivity();
+      final station = state.stations.single;
+      expect(ChargingRules.waitingCount(station, state.now), 1);
+      expect(station.reports, hasLength(1));
+      expect(store.loads, loadsBefore);
+      expect(store.activityLoads, 1);
+    });
+
+    test('signed in, routes go through the Mapbox Edge Function', () {
+      expect(state.routeService, isA<MapboxRouteService>());
+      expect(AppState().routeService, isA<EstimatedRouteService>());
     });
   });
 }

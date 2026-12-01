@@ -41,7 +41,7 @@ class SignInScreen extends StatelessWidget {
                 },
                 child: Row(
                   children: [
-                    Avatar(user.initials, size: 46, pink: i.isOdd),
+                    Avatar(user.initials, size: 46, accent: i.isOdd),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(

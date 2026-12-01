@@ -415,10 +415,10 @@ Future<T?> pickOption<T>(
                   vertical: 12,
                 ),
                 decoration: BoxDecoration(
-                  color: o == selected ? AppColors.skySoft : AppColors.white,
+                  color: o == selected ? AppColors.cyanSoft : AppColors.white,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: o == selected ? AppColors.sky : AppColors.line,
+                    color: o == selected ? AppColors.cyan : AppColors.line,
                   ),
                 ),
                 child: Row(
@@ -443,7 +443,7 @@ Future<T?> pickOption<T>(
                       const AppIcon(
                         'check',
                         size: 18,
-                        color: AppColors.skyDeep,
+                        color: AppColors.cyanDeep,
                       ),
                   ],
                 ),
@@ -470,10 +470,10 @@ void showToast(BuildContext context, String message, {bool success = true}) {
           children: [
             if (success)
               const _Pulse(
-                child: AppIcon('check', size: 18, color: AppColors.sky),
+                child: AppIcon('check', size: 18, color: AppColors.cyan),
               )
             else
-              const AppIcon('info', size: 18, color: AppColors.sky),
+              const AppIcon('info', size: 18, color: AppColors.cyan),
             const SizedBox(width: 10),
             Expanded(child: Text(message)),
           ],

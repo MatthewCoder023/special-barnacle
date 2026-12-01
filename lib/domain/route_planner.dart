@@ -28,6 +28,26 @@ class ChargingStop {
   Place get place => Place(station.name, station.lat, station.lng);
 }
 
+/// One turn instruction from the routing service.
+class RouteStep {
+  const RouteStep({
+    required this.text,
+    required this.atKm,
+    this.type = '',
+    this.modifier,
+  });
+
+  /// Instruction to show, such as "Turn left onto EDSA".
+  final String text;
+
+  /// Distance from the start of the route where the maneuver happens.
+  final double atKm;
+
+  /// Mapbox maneuver type and direction, such as "turn" and "left".
+  final String type;
+  final String? modifier;
+}
+
 /// One way to reach a destination.
 class RouteOption {
   RouteOption({
@@ -40,6 +60,8 @@ class RouteOption {
     this.batteryOnArrival,
     this.detourKm = 0,
     this.note,
+    this.estimated = true,
+    this.steps = const [],
   });
 
   /// "Direct", "Via" a station, or "2 stops".
@@ -64,6 +86,46 @@ class RouteOption {
 
   /// Short explanation, for example why the option is not feasible.
   final String? note;
+
+  /// True when distances and times are straight-line estimates rather than
+  /// road data. Screens label estimated options.
+  final bool estimated;
+
+  /// Turn instructions along the route; empty for estimates.
+  final List<RouteStep> steps;
+
+  /// The instruction ahead at progress [t], with the distance to it.
+  ({RouteStep step, double km})? nextStepAt(double t) {
+    final done = km * t.clamp(0.0, 1.0);
+    for (final s in steps) {
+      if (s.atKm > done + 0.01) return (step: s, km: s.atKm - done);
+    }
+    return null;
+  }
+
+  /// Progress from 0 to 1 of the point on the route line nearest [p].
+  double progressOf(Place p) {
+    if (points.length < 2) return 0;
+    var total = 0.0, best = double.infinity, bestAt = 0.0;
+    for (var i = 0; i < points.length - 1; i++) {
+      final a = points[i], b = points[i + 1];
+      final len = Geo.haversineKm(a.lat, a.lng, b.lat, b.lng);
+      // Project onto the segment in a local flat frame.
+      final kx = math.cos(a.lat * math.pi / 180);
+      final bx = (b.lng - a.lng) * kx, by = b.lat - a.lat;
+      final px = (p.lng - a.lng) * kx, py = p.lat - a.lat;
+      final len2 = bx * bx + by * by;
+      final f = len2 == 0 ? 0.0 : ((px * bx + py * by) / len2).clamp(0.0, 1.0);
+      final dx = px - bx * f, dy = py - by * f;
+      final d = dx * dx + dy * dy;
+      if (d < best) {
+        best = d;
+        bestAt = total + len * f;
+      }
+      total += len;
+    }
+    return total == 0 ? 0 : (bestAt / total).clamp(0.0, 1.0);
+  }
 
   double get chargeMinutes =>
       stops.fold<double>(0, (sum, s) => sum + s.chargeMinutes);
@@ -111,12 +173,11 @@ class RouteOption {
 
 /// Plans routes for the Route tab.
 ///
-/// The screens depend only on this interface. [EstimatedRouteService] is the
-/// stand-in used until Google Maps is connected. The real implementation
-/// calls a Supabase Edge Function that uses the Google Routes API for road
-/// distances, traffic-aware times, alternatives and polylines, and Route
-/// Matrix for the distances to candidate stations. The stop-selection rules
-/// below stay the same; only the distances become real.
+/// The screens depend only on this interface. [EstimatedRouteService] works
+/// offline from straight-line distances. `MapboxRouteService` (in
+/// `mapbox_routes.dart`) keeps its stop choices and replaces the distances,
+/// times and lines with Mapbox road data, falling back to the estimate when
+/// routing is unavailable.
 abstract class RouteService {
   /// Whether results are estimates rather than real road data. The screens
   /// label estimated results so users are not misled.
@@ -241,6 +302,20 @@ class EstimatedRouteService implements RouteService {
     return options;
   }
 
+  /// Minutes to charge from [fromPct] to [toPct] at [station]. Average
+  /// charging power is taken as 80% of the station's maximum.
+  static double chargeMinutesFor(
+    Vehicle vehicle,
+    Station station,
+    double fromPct,
+    double toPct,
+  ) {
+    final kwh = (toPct - fromPct) / 100 * vehicle.batteryKwh;
+    return station.maxPowerKw <= 0
+        ? 0.0
+        : kwh / (station.maxPowerKw * 0.8) * 60;
+  }
+
   static double _road(Place a, Place b) =>
       Geo.roadKm(a.lat, a.lng, b.lat, b.lng);
 
@@ -346,11 +421,7 @@ class EstimatedRouteService implements RouteService {
       final leg = Geo.roadKm(here.lat, here.lng, s.lat, s.lng);
       final arrive = ChargingRules.pctAfter(vehicle, battery, leg);
       final target = math.max(arrive, chargeToPct);
-      final kwh = (target - arrive) / 100 * vehicle.batteryKwh;
-      // Average charging power is taken as 80% of the station's maximum.
-      final chargeMinutes = s.maxPowerKw <= 0
-          ? 0.0
-          : kwh / (s.maxPowerKw * 0.8) * 60;
+      final chargeMinutes = chargeMinutesFor(vehicle, s, arrive, target);
       stops.add(
         ChargingStop(
           station: s,
@@ -382,7 +453,3 @@ class EstimatedRouteService implements RouteService {
     );
   }
 }
-
-/// The route service the app uses. Swap this one line for the Google-backed
-/// implementation when the Maps integration is ready.
-const RouteService routeService = EstimatedRouteService();

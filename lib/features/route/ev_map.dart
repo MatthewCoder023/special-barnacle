@@ -2,10 +2,12 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/config/mapbox_config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/basics.dart';
 import '../../data/models.dart';
+import 'mapbox_ev_map.dart';
 
 enum MarkerKind { station, stop, destination }
 
@@ -14,8 +16,9 @@ class MapMarker {
   const MapMarker({
     required this.place,
     required this.kind,
-    this.tone = Tone.sky,
+    this.tone = Tone.cyan,
     this.dim = false,
+    this.badge,
     this.onTap,
   });
 
@@ -25,18 +28,21 @@ class MapMarker {
 
   /// Shown faded, for stations the vehicle cannot plug into.
   final bool dim;
+
+  /// Short count shown on the pin, such as the number of drivers waiting.
+  final String? badge;
   final VoidCallback? onTap;
 }
 
 /// Map for the Route tab.
 ///
-/// THIS IS A STAND-IN. It draws a schematic map (a road grid, not real
-/// streets) and places everything by latitude and longitude at true scale.
-/// It supports drag and pinch, markers, route lines and a moving position
-/// marker, which is the same contract `google_maps_flutter` offers. When the
-/// Google Maps key is available, replace this widget with a `GoogleMap` that
-/// takes the same inputs: markers become `Marker`s, [routes] become
-/// `Polyline`s, and [fitTo] becomes a camera update.
+/// With a Mapbox token (see `MapboxConfig`) this is a Mapbox map of Luzon:
+/// stations are clustered, colored by reported condition and show how many
+/// drivers are waiting, and routes are drawn on real roads. Without a token,
+/// on the web and in tests, or if the map cannot load, it falls back to a
+/// schematic map that places everything by latitude and longitude at true
+/// scale on a drawn road grid. Both take the same inputs and offer [fitTo]
+/// and [recenter], so the screens do not care which one is showing.
 class EvMapView extends StatefulWidget {
   const EvMapView({
     super.key,
@@ -62,11 +68,61 @@ class EvMapView extends StatefulWidget {
   /// Height covered by the bottom panel, so the map centers above it.
   final double bottomInset;
 
+  /// True when this map shows Mapbox tiles rather than the schematic grid.
+  static bool get usesMapbox => MapboxConfig.isConfigured;
+
   @override
   State<EvMapView> createState() => EvMapViewState();
 }
 
-class EvMapViewState extends State<EvMapView>
+class EvMapViewState extends State<EvMapView> {
+  final _mapbox = GlobalKey<MapboxEvMapState>();
+  final _schematic = GlobalKey<_SchematicMapState>();
+
+  /// Set when Mapbox failed to load (for example a revoked token), so the
+  /// schematic map takes over for the rest of the session.
+  static bool _mapboxFailed = false;
+
+  bool get _useMapbox => EvMapView.usesMapbox && !_mapboxFailed;
+
+  /// Moves the camera so every point in [points] is visible.
+  void fitTo(List<Place> points) => _useMapbox
+      ? _mapbox.currentState?.fitTo(points)
+      : _schematic.currentState?.fitTo(points);
+
+  /// Returns to the driver's position at the default zoom.
+  void recenter() => _useMapbox
+      ? _mapbox.currentState?.recenter()
+      : _schematic.currentState?.recenter();
+
+  @override
+  Widget build(BuildContext context) {
+    if (_useMapbox) {
+      return MapboxEvMap(
+        key: _mapbox,
+        config: widget,
+        onFailed: () {
+          if (!mounted) return;
+          setState(() => _mapboxFailed = true);
+        },
+      );
+    }
+    return _SchematicMap(key: _schematic, config: widget);
+  }
+}
+
+/// The schematic stand-in map. It supports drag and pinch, markers, route
+/// lines and a moving position marker.
+class _SchematicMap extends StatefulWidget {
+  const _SchematicMap({super.key, required this.config});
+
+  final EvMapView config;
+
+  @override
+  State<_SchematicMap> createState() => _SchematicMapState();
+}
+
+class _SchematicMapState extends State<_SchematicMap>
     with SingleTickerProviderStateMixin {
   /// Pixels per kilometer, and the drag offset in pixels.
   double _ppk = 26;
@@ -99,17 +155,19 @@ class EvMapViewState extends State<EvMapView>
     super.dispose();
   }
 
-  double get _kx => 111.32 * math.cos(widget.origin.lat * math.pi / 180);
+  double get _kx => 111.32 * math.cos(widget.config.origin.lat * math.pi / 180);
   static const _ky = 110.57;
 
   /// Position in kilometers east and south of the driver.
   Offset _world(Place p) => Offset(
-    (p.lng - widget.origin.lng) * _kx,
-    -(p.lat - widget.origin.lat) * _ky,
+    (p.lng - widget.config.origin.lng) * _kx,
+    -(p.lat - widget.config.origin.lat) * _ky,
   );
 
-  Offset get _center =>
-      Offset(_size.width / 2, (_size.height - widget.bottomInset) * 0.52);
+  Offset get _center => Offset(
+    _size.width / 2,
+    (_size.height - widget.config.bottomInset) * 0.52,
+  );
 
   Offset _screen(Place p) => _center + _pan + _world(p) * _ppk;
 
@@ -123,7 +181,7 @@ class EvMapViewState extends State<EvMapView>
     final maxY = w.map((o) => o.dy).reduce(math.max);
     final spanX = math.max(maxX - minX, 1.5);
     final spanY = math.max(maxY - minY, 1.5);
-    final usableH = (_size.height - widget.bottomInset) * 0.62;
+    final usableH = (_size.height - widget.config.bottomInset) * 0.62;
     final ppk = math
         .min((_size.width - 110) / spanX, usableH / spanY)
         .clamp(1.5, 300.0)
@@ -175,15 +233,15 @@ class EvMapViewState extends State<EvMapView>
       builder: (context, constraints) {
         _size = constraints.biggest;
         final lines = [
-          for (final r in widget.routes) [for (final p in r) _screen(p)],
+          for (final r in widget.config.routes) [for (final p in r) _screen(p)],
         ];
-        final selected = widget.selectedRoute < lines.length
-            ? lines[widget.selectedRoute]
+        final selected = widget.config.selectedRoute < lines.length
+            ? lines[widget.config.selectedRoute]
             : null;
-        final progress = widget.progress;
+        final progress = widget.config.progress;
         final here = progress != null && selected != null
             ? _along(selected, progress)
-            : _screen(widget.origin);
+            : _screen(widget.config.origin);
 
         return GestureDetector(
           onScaleStart: (_) {
@@ -207,13 +265,13 @@ class EvMapViewState extends State<EvMapView>
                     origin: _center + _pan,
                     ppk: _ppk,
                     lines: lines,
-                    selected: widget.selectedRoute,
+                    selected: widget.config.selectedRoute,
                     progressPoint: progress == null ? null : here,
                     progress: progress,
                   ),
                 ),
               ),
-              for (final m in widget.markers)
+              for (final m in widget.config.markers)
                 _positioned(
                   _screen(m.place),
                   m.kind == MarkerKind.station ? 34 : 44,
@@ -236,6 +294,15 @@ class EvMapViewState extends State<EvMapView>
   );
 }
 
+/// Pin color for a marker tone, shared by both maps.
+Color markerColor(Tone tone) => switch (tone) {
+  Tone.success => AppColors.success,
+  Tone.danger => AppColors.danger,
+  Tone.teal => AppColors.teal,
+  Tone.neutral => AppColors.inkFaint,
+  _ => AppColors.cyanDeep,
+};
+
 class _Pin extends StatelessWidget {
   const _Pin({required this.marker});
 
@@ -244,13 +311,7 @@ class _Pin extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = marker;
-    final color = switch (m.tone) {
-      Tone.success => AppColors.success,
-      Tone.danger => AppColors.danger,
-      Tone.pink => AppColors.pink,
-      Tone.neutral => AppColors.inkFaint,
-      _ => AppColors.skyDeep,
-    };
+    final color = markerColor(m.tone);
     final big = m.kind != MarkerKind.station;
     final pin = Container(
       decoration: BoxDecoration(
@@ -272,12 +333,49 @@ class _Pin extends StatelessWidget {
       child: AppIcon(
         m.kind == MarkerKind.destination ? 'pin' : 'charging',
         size: big ? 19 : 15,
-        color: big ? AppColors.white : color,
+        // Navy reads on the bright teal and cyan fills; white would not.
+        color: big ? AppColors.navy : color,
       ),
     );
+    final badge = m.badge;
     return Opacity(
       opacity: m.dim ? 0.45 : 1,
-      child: Pressable(onTap: m.onTap, label: m.place.name, child: pin),
+      child: Pressable(
+        onTap: m.onTap,
+        label: badge == null ? m.place.name : '${m.place.name}, $badge waiting',
+        child: badge == null
+            ? pin
+            : Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(child: pin),
+                  Positioned(
+                    right: -6,
+                    top: -6,
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 17),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      height: 17,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: AppColors.navy,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: AppColors.white, width: 1.5),
+                      ),
+                      child: Text(
+                        badge,
+                        style: const TextStyle(
+                          color: AppColors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          height: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }
@@ -292,7 +390,7 @@ class _DriverMarker extends StatelessWidget {
       label: 'Your position',
       child: Container(
         decoration: BoxDecoration(
-          color: AppColors.sky.withValues(alpha: 0.35),
+          color: AppColors.cyan.withValues(alpha: 0.35),
           shape: BoxShape.circle,
         ),
         padding: const EdgeInsets.all(7),
@@ -378,10 +476,15 @@ class _MapPainter extends CustomPainter {
     if (selected < lines.length) {
       final line = lines[selected];
       _line(canvas, line, AppColors.white, 11);
-      _line(canvas, line, AppColors.pink, 6.5);
+      _line(canvas, line, AppColors.cyan, 6.5);
       final at = progressPoint;
       if (at != null && progress != null) {
-        _line(canvas, _traveled(line, at), AppColors.skyDeep, 6.5);
+        _line(
+          canvas,
+          _traveled(line, at),
+          AppColors.navy.withValues(alpha: 0.55),
+          6.5,
+        );
       }
     }
   }

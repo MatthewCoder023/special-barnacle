@@ -41,10 +41,10 @@ class ProviderDetailScreen extends StatelessWidget {
     return DetailScaffold(
       title: 'Provider',
       bottom: AppButton(
-        label: 'Open navigation in Google Maps',
+        label: 'Route here',
         icon: 'route',
         expand: true,
-        onTap: () => openDirections(context, p.lat, p.lng),
+        onTap: () => routeInApp(context, Place(p.name, p.lat, p.lng)),
       ),
       children: [
         Text(p.name, style: text.headlineMedium),
@@ -89,7 +89,7 @@ class ProviderDetailScreen extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Compatibility and warranty details are declared by the provider. EVYAHE does not certify service quality.',
+          'Compatibility and warranty details are declared by the provider. EVyahe does not certify service quality.',
           style: text.bodySmall,
         ),
         if (endorsers.isNotEmpty || tribes.isNotEmpty) ...[
@@ -105,7 +105,7 @@ class ProviderDetailScreen extends StatelessWidget {
               runSpacing: 6,
               children: [
                 for (final name in endorsers)
-                  Tag('Recommended by $name', tone: Tone.pink, icon: 'flag'),
+                  Tag('Recommended by $name', tone: Tone.teal, icon: 'flag'),
               ],
             ),
           for (final t in tribes)

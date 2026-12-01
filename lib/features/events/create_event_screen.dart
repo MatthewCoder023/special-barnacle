@@ -290,7 +290,7 @@ class _PickerField extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: AppColors.skyMist,
+          color: AppColors.cyanMist,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.line),
         ),

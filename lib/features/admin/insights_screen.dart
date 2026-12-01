@@ -95,7 +95,7 @@ class InsightsScreen extends StatelessWidget {
                 icon: 'verified',
                 value: '$verified',
                 label: 'Verified owners',
-                pink: true,
+                accent: true,
               ),
             ),
             const SizedBox(width: 10),
@@ -113,7 +113,7 @@ class InsightsScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              BarList(items: growth, pinkIndex: growth.length - 1),
+              BarList(items: growth, accentIndex: growth.length - 1),
               const SizedBox(height: 8),
               Text('Members at the end of each month.', style: text.bodySmall),
             ],
@@ -152,20 +152,20 @@ class InsightsScreen extends StatelessWidget {
         AppCard(
           child: concerns.isEmpty
               ? const Text('No concerns filed.')
-              : BarList(items: bars(byCategory), pinkIndex: 0),
+              : BarList(items: bars(byCategory), accentIndex: 0),
         ),
         const SectionHeader('Concerns by location'),
         AppCard(
           child: concerns.isEmpty
               ? const Text('No concerns filed.')
-              : BarList(items: bars(byLocation), pinkIndex: 0),
+              : BarList(items: bars(byLocation), accentIndex: 0),
         ),
         const SectionHeader('Station reliability'),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              BarList(items: reliability.take(6).toList(), pinkIndex: 0),
+              BarList(items: reliability.take(6).toList(), accentIndex: 0),
               const SizedBox(height: 8),
               Text(
                 'Percent of members\' status reports that said the station was working, lowest first. Based on few reports; use with the concern board as supporting evidence.',

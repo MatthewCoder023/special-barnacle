@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +11,7 @@ import '../../core/widgets/basics.dart';
 import '../../core/widgets/glass.dart';
 import '../../core/widgets/overlays.dart';
 import '../../data/models.dart';
+import '../../data/place_search.dart';
 import '../../data/seed_data.dart';
 import '../../domain/charging_rules.dart';
 import '../../domain/route_planner.dart';
@@ -22,12 +26,15 @@ import 'stations_list.dart';
 /// panel. Three states share the screen: browsing, route preview, and the
 /// navigation view.
 ///
-/// What is real and what is simulated:
-/// - Real: station data, compatibility, status and queue, battery and range
-///   checks, the one-stop rule, and the hand-off to Google Maps.
-/// - Estimated: distances and times (see `RouteService.isEstimate`).
-/// - Simulated: the map itself and the movement in the navigation view.
-///   Both are labelled on screen.
+/// What is real and what is estimated or simulated:
+/// - Real: station data, compatibility, status and live queue (refreshed
+///   every minute), battery and range checks, the charging-stop rules, the
+///   device location (in Luzon) and, with a Mapbox token, the map itself.
+/// - Road data: signed in, distances, traffic-aware times, route lines and
+///   turn instructions come from Mapbox (`RouteOption.estimated` is false).
+///   Otherwise they are estimates, and the screen says so.
+/// - Navigation follows the device location along a road route. Without a
+///   live location or road route the movement is simulated and labelled.
 class RouteScreen extends StatefulWidget {
   const RouteScreen({super.key});
 
@@ -70,11 +77,51 @@ class _RouteScreenState extends State<RouteScreen>
     duration: const Duration(seconds: 26),
   );
 
+  /// Refreshes station status and queues while this tab is on screen.
+  Timer? _queueTimer;
+
+  /// Furthest progress reached from the device location while navigating,
+  /// so a GPS jitter never moves the driver backwards.
+  double _liveProgress = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _queueTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      // Hidden tabs have tickers switched off by the shell.
+      if (mounted && TickerMode.valuesOf(context).enabled) {
+        context.read<AppState>().refreshStationActivity();
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The shell builds every tab at launch but switches tickers on only for
+    // the visible one, so ask for location the first time Route is opened,
+    // not when the app starts.
+    if (TickerMode.valuesOf(context).enabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<AppState>().useDeviceLocation();
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _queueTimer?.cancel();
     _drive.dispose();
     super.dispose();
   }
+
+  /// True when the navigation view can follow the device along a road
+  /// route instead of simulating the drive.
+  bool _followsDevice(AppState state, RouteOption? option) =>
+      option != null &&
+      !option.estimated &&
+      state.locationIsLive &&
+      _origin == null;
 
   /// Starting point chosen by the user; null means their current location.
   Place? _origin;
@@ -102,7 +149,7 @@ class _RouteScreenState extends State<RouteScreen>
         ..removeWhere((p) => p.name == destination.name)
         ..insert(0, destination);
     });
-    final options = await routeService.plan(
+    final options = await state.routeService.plan(
       origin: _origin ?? state.location,
       destination: destination,
       vehicle: state.me.vehicle,
@@ -138,10 +185,20 @@ class _RouteScreenState extends State<RouteScreen>
   }
 
   void _start() {
-    setState(() => _navigating = true);
+    final state = context.read<AppState>();
+    final options = _options;
+    final option = options == null || _selected >= options.length
+        ? null
+        : options[_selected];
+    setState(() {
+      _navigating = true;
+      _liveProgress = 0;
+    });
     _fit();
     // With reduced motion the view stays still instead of animating.
-    if (!AppMotion.reduced(context)) _drive.forward(from: 0);
+    if (!_followsDevice(state, option) && !AppMotion.reduced(context)) {
+      _drive.forward(from: 0);
+    }
   }
 
   void _end() {
@@ -236,6 +293,17 @@ class _RouteScreenState extends State<RouteScreen>
 
   @override
   Widget build(BuildContext context) {
+    // "Route here" from a station, provider or trip check.
+    if (context.select<AppState, Place?>((s) => s.routeRequest) != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final request = context.read<AppState>().takeRouteRequest();
+        if (request == null) return;
+        if (_navigating) _end();
+        _origin = null; // from where the driver is
+        _plan(request);
+      });
+    }
     final state = context.watch<AppState>();
     final vehicle = state.me.vehicle;
     final now = state.now;
@@ -271,6 +339,10 @@ class _RouteScreenState extends State<RouteScreen>
             kind: MarkerKind.station,
             tone: conditionTone(ChargingRules.condition(s, now)),
             dim: vehicle != null && !ChargingRules.compatible(vehicle, s),
+            badge: switch (ChargingRules.waitingCount(s, now)) {
+              0 => null,
+              final n => '$n',
+            },
             onTap: () =>
                 pushScreen(context, StationDetailScreen(stationId: s.id)),
           ),
@@ -278,7 +350,7 @@ class _RouteScreenState extends State<RouteScreen>
         MapMarker(
           place: stop.place,
           kind: MarkerKind.stop,
-          tone: Tone.pink,
+          tone: Tone.teal,
           onTap: () => pushScreen(
             context,
             StationDetailScreen(stationId: stop.station.id),
@@ -294,7 +366,7 @@ class _RouteScreenState extends State<RouteScreen>
         MapMarker(
           place: destination,
           kind: MarkerKind.destination,
-          tone: Tone.sky,
+          tone: Tone.cyan,
         ),
     ];
 
@@ -307,7 +379,18 @@ class _RouteScreenState extends State<RouteScreen>
     return AnimatedBuilder(
       animation: _drive,
       builder: (context, _) {
-        final t = _navigating ? _drive.value : null;
+        final live = _navigating && _followsDevice(state, option);
+        if (live) {
+          _liveProgress = math.max(
+            _liveProgress,
+            option!.progressOf(state.location),
+          );
+        }
+        final t = !_navigating
+            ? null
+            : live
+            ? _liveProgress
+            : _drive.value;
         return Stack(
           children: [
             Positioned.fill(
@@ -331,7 +414,12 @@ class _RouteScreenState extends State<RouteScreen>
               left: 14,
               right: 14,
               child: _navigating && option != null
-                  ? _NavBanner(option: option, destination: destination!, t: t!)
+                  ? _NavBanner(
+                      option: option,
+                      destination: destination!,
+                      t: t!,
+                      simulated: !live,
+                    )
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -374,7 +462,7 @@ class _RouteScreenState extends State<RouteScreen>
                                   child: const Glass(
                                     radius: 18,
                                     blur: 14,
-                                    tint: AppColors.pink,
+                                    tint: AppColors.teal,
                                     opacity: 0.82,
                                     child: SizedBox(
                                       width: 50,
@@ -383,7 +471,7 @@ class _RouteScreenState extends State<RouteScreen>
                                         child: AppIcon(
                                           'alert',
                                           size: 22,
-                                          color: AppColors.white,
+                                          color: AppColors.navy,
                                         ),
                                       ),
                                     ),
@@ -431,9 +519,13 @@ class _RouteScreenState extends State<RouteScreen>
                               vertical: 6,
                             ),
                             child: Text(
-                              routeService.isEstimate
-                                  ? 'Map preview · Google Maps not connected'
-                                  : 'Google Maps',
+                              state.locationNote ??
+                                  (EvMapView.usesMapbox
+                                      ? state.locationIsLive
+                                            ? 'Your location · Mapbox'
+                                            : 'Mapbox'
+                                      : 'Map preview · Mapbox not connected'),
+                              textAlign: TextAlign.right,
                               style: const TextStyle(
                                 fontSize: 11,
                                 color: AppColors.inkSoft,
@@ -459,7 +551,7 @@ class _RouteScreenState extends State<RouteScreen>
                           const AppIcon(
                             'charging',
                             size: 18,
-                            color: AppColors.sky,
+                            color: AppColors.cyanDeep,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -493,6 +585,7 @@ class _RouteScreenState extends State<RouteScreen>
                               vehicle: vehicle,
                               startPct: state.batteryPct,
                               t: t!,
+                              simulated: !_followsDevice(state, option),
                               onEnd: _end,
                               destination: destination!,
                             )
@@ -641,7 +734,7 @@ class _RangeBubble extends StatelessWidget {
                 ),
                 const Text(
                   'km range',
-                  style: TextStyle(color: AppColors.sky, fontSize: 9.5),
+                  style: TextStyle(color: AppColors.teal, fontSize: 9.5),
                 ),
               ],
             ),
@@ -790,7 +883,7 @@ class _IdlePanel extends StatelessWidget {
                 icon: 'charging',
                 label: 'Charge now',
                 onTap: onChargeNow,
-                pink: true,
+                accent: true,
               ),
             ),
             const SizedBox(width: 8),
@@ -861,13 +954,13 @@ class _Shortcut extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.pink = false,
+    this.accent = false,
   });
 
   final String icon;
   final String label;
   final VoidCallback onTap;
-  final bool pink;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
@@ -876,9 +969,11 @@ class _Shortcut extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
         decoration: BoxDecoration(
-          color: pink ? AppColors.pink : AppColors.white.withValues(alpha: 0.8),
+          color: accent
+              ? AppColors.teal
+              : AppColors.white.withValues(alpha: 0.8),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: pink ? AppColors.pink : AppColors.white),
+          border: Border.all(color: accent ? AppColors.teal : AppColors.white),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -886,7 +981,7 @@ class _Shortcut extends StatelessWidget {
             AppIcon(
               icon,
               size: 16,
-              color: pink ? AppColors.white : AppColors.skyDeep,
+              color: accent ? AppColors.navy : AppColors.cyanDeep,
             ),
             const SizedBox(width: 6),
             Flexible(
@@ -897,7 +992,7 @@ class _Shortcut extends StatelessWidget {
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
                   fontSize: 13.5,
-                  color: pink ? AppColors.white : AppColors.ink,
+                  color: accent ? AppColors.navy : AppColors.ink,
                 ),
               ),
             ),
@@ -908,8 +1003,9 @@ class _Shortcut extends StatelessWidget {
   }
 }
 
-/// Destination picker. It searches the preset places, stations and
-/// providers; with Google Maps connected it would query Places instead.
+/// Destination picker. It searches stations, service providers and preset
+/// places on the device, and with a Mapbox token also addresses and places
+/// across Luzon (see [PlaceSearch]).
 class _DestinationSearch extends StatefulWidget {
   const _DestinationSearch({this.offerCurrentLocation = false});
 
@@ -922,11 +1018,45 @@ class _DestinationSearch extends StatefulWidget {
 
 class _DestinationSearchState extends State<_DestinationSearch> {
   final _query = TextEditingController();
+  final _places = PlaceSearch();
+  Timer? _debounce;
+  List<PlaceHit> _hits = const [];
+  bool _searching = false;
+
+  /// The query the current [_hits] belong to, so slow replies to an older
+  /// query are dropped.
+  String _hitsFor = '';
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _query.dispose();
     super.dispose();
+  }
+
+  void _onChanged(String value) {
+    setState(() {});
+    _debounce?.cancel();
+    final q = value.trim();
+    if (!PlaceSearch.isAvailable || q.length < 3) {
+      setState(() {
+        _hits = const [];
+        _searching = false;
+      });
+      return;
+    }
+    // Search only after typing pauses: one request per search, not per key.
+    _debounce = Timer(const Duration(milliseconds: 450), () async {
+      final near = context.read<AppState>().location;
+      setState(() => _searching = true);
+      final hits = await _places.search(q, near: near);
+      if (!mounted || _query.text.trim() != q) return;
+      setState(() {
+        _hits = hits;
+        _hitsFor = q;
+        _searching = false;
+      });
+    });
   }
 
   @override
@@ -959,15 +1089,16 @@ class _DestinationSearchState extends State<_DestinationSearch> {
               r.$2.toLowerCase().contains(q),
         )
         .toList();
+    final hits = _hitsFor == _query.text.trim() ? _hits : const <PlaceHit>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
           controller: _query,
           autofocus: true,
-          onChanged: (_) => setState(() {}),
+          onChanged: _onChanged,
           decoration: const InputDecoration(
-            hintText: 'Place, station or service provider',
+            hintText: 'Place, address, station or service provider',
             prefixIcon: Padding(
               padding: EdgeInsets.all(13),
               child: AppIcon('search', size: 18, color: AppColors.inkSoft),
@@ -975,13 +1106,26 @@ class _DestinationSearchState extends State<_DestinationSearch> {
           ),
         ),
         const SizedBox(height: 12),
-        if (results.isEmpty)
-          const EmptyState(
-            icon: 'search',
-            title: 'Nothing matches',
-            message: 'Only sample places are searchable until Google Maps is connected.',
-          ),
-        for (final r in results.take(30))
+        if (results.isEmpty && hits.isEmpty)
+          _searching
+              ? const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Center(
+                    child: CircularProgressIndicator(color: AppColors.cyan),
+                  ),
+                )
+              : EmptyState(
+                  icon: 'search',
+                  title: 'Nothing matches',
+                  message: PlaceSearch.isAvailable
+                      ? 'Try a street, landmark or city in Luzon.'
+                      : 'Only stations, providers and sample places are searchable until Mapbox is connected.',
+                ),
+        for (final r in [
+          ...results.take(hits.isEmpty ? 30 : 8),
+          for (final h in hits)
+            ('pin', h.detail.isEmpty ? 'Place' : h.detail, h.place),
+        ])
           Pressable(
             onTap: () => Navigator.of(context).pop(r.$3),
             child: Padding(
@@ -993,10 +1137,10 @@ class _DestinationSearchState extends State<_DestinationSearch> {
                     height: 38,
                     alignment: Alignment.center,
                     decoration: const BoxDecoration(
-                      color: AppColors.skySoft,
+                      color: AppColors.cyanSoft,
                       shape: BoxShape.circle,
                     ),
-                    child: AppIcon(r.$1, size: 17, color: AppColors.skyDeep),
+                    child: AppIcon(r.$1, size: 17, color: AppColors.cyanDeep),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1111,7 +1255,7 @@ class _PreviewPanel extends StatelessWidget {
                         const AppIcon(
                           'edit',
                           size: 13,
-                          color: AppColors.pinkDeep,
+                          color: AppColors.tealDeep,
                         ),
                       ],
                     ),
@@ -1154,7 +1298,7 @@ class _PreviewPanel extends StatelessWidget {
                   height: 18,
                   child: CircularProgressIndicator(
                     strokeWidth: 2.4,
-                    color: AppColors.skyDeep,
+                    color: AppColors.cyanDeep,
                   ),
                 ),
                 SizedBox(width: 12),
@@ -1174,40 +1318,21 @@ class _PreviewPanel extends StatelessWidget {
                 onTap: () => onSelect(i),
               ),
             ),
-          if (routeService.isEstimate)
+          if (option != null && option.estimated)
             Padding(
               padding: const EdgeInsets.only(top: 2, bottom: 8),
               child: Text(
-                'Distances and times are estimates until Google Maps is connected.',
+                context.read<AppState>().isRemote
+                    ? 'Road routing is unavailable right now, so distances and times are straight-line estimates.'
+                    : 'Sample mode: distances and times are straight-line estimates.',
                 style: text.bodySmall?.copyWith(fontSize: 11.5),
               ),
             ),
-          Row(
-            children: [
-              Expanded(
-                child: AppButton(
-                  label: 'Start',
-                  icon: 'route',
-                  onTap: canStart ? onStart : null,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: AppButton(
-                  label: 'Google Maps',
-                  kind: AppButtonKind.soft,
-                  onTap: () => openDirections(
-                    context,
-                    destination.lat,
-                    destination.lng,
-                    via: [
-                      for (final s in option?.stops ?? const <ChargingStop>[])
-                        s.place,
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          AppButton(
+            label: 'Start',
+            icon: 'route',
+            expand: true,
+            onTap: canStart ? onStart : null,
           ),
         ],
       ],
@@ -1226,10 +1351,10 @@ class _EndDot extends StatelessWidget {
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        color: filled ? AppColors.pink : AppColors.white,
+        color: filled ? AppColors.teal : AppColors.white,
         shape: BoxShape.circle,
         border: Border.all(
-          color: filled ? AppColors.pink : AppColors.inkFaint,
+          color: filled ? AppColors.teal : AppColors.inkFaint,
           width: 2,
         ),
       ),
@@ -1267,7 +1392,7 @@ class _OptionTile extends StatelessWidget {
             color: AppColors.white.withValues(alpha: selected ? 0.95 : 0.6),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: selected ? AppColors.pink : AppColors.white,
+              color: selected ? AppColors.teal : AppColors.white,
               width: selected ? 1.6 : 1,
             ),
           ),
@@ -1289,7 +1414,7 @@ class _OptionTile extends StatelessWidget {
                         ),
                         if (recommended) ...[
                           const SizedBox(width: 6),
-                          const Tag('Recommended', tone: Tone.pink),
+                          const Tag('Recommended', tone: Tone.teal),
                         ],
                       ],
                     ),
@@ -1315,7 +1440,7 @@ class _OptionTile extends StatelessWidget {
                               const AppIcon(
                                 'charging',
                                 size: 12,
-                                color: AppColors.pinkDeep,
+                                color: AppColors.tealDeep,
                               ),
                               const SizedBox(width: 5),
                               Flexible(
@@ -1387,17 +1512,21 @@ class _NavBanner extends StatelessWidget {
     required this.option,
     required this.destination,
     required this.t,
+    required this.simulated,
   });
 
   final RouteOption option;
   final Place destination;
   final double t;
+  final bool simulated;
 
   @override
   Widget build(BuildContext context) {
     final next = option.nextAt(t);
     final stop = next.stop;
-    final arrived = t >= 1;
+    final arrived = t >= 0.995;
+    // The road route's next maneuver, when there is one.
+    final step = option.nextStepAt(t);
     return Glass(
       radius: 24,
       tint: AppColors.ink,
@@ -1410,7 +1539,7 @@ class _NavBanner extends StatelessWidget {
             height: 46,
             alignment: Alignment.center,
             decoration: const BoxDecoration(
-              color: AppColors.sky,
+              gradient: AppColors.brandGradient,
               shape: BoxShape.circle,
             ),
             child: AppIcon(
@@ -1430,17 +1559,25 @@ class _NavBanner extends StatelessWidget {
                 Text(
                   arrived
                       ? 'You have arrived'
+                      : step != null
+                      ? '${km(step.km)} · ${step.step.text}'
                       : stop != null
                       ? 'Charging stop in ${km(next.km)}'
                       : '${km(next.km)} to go',
-                  style: const TextStyle(
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
                     color: AppColors.white,
-                    fontSize: 18,
+                    fontSize: step != null && !arrived ? 16 : 18,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 Text(
-                  stop?.station.name ?? destination.name,
+                  step != null && !arrived
+                      ? stop != null
+                            ? 'Charging stop in ${km(next.km)} · ${stop.station.name}'
+                            : '${km(next.km)} to ${destination.name}'
+                      : stop?.station.name ?? destination.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1451,8 +1588,10 @@ class _NavBanner extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          const Tag('Simulated', tone: Tone.warning),
+          if (simulated) ...[
+            const SizedBox(width: 8),
+            const Tag('Simulated', tone: Tone.warning),
+          ],
         ],
       ),
     );
@@ -1465,6 +1604,7 @@ class _NavPanel extends StatelessWidget {
     required this.vehicle,
     required this.startPct,
     required this.t,
+    required this.simulated,
     required this.onEnd,
     required this.destination,
   });
@@ -1473,6 +1613,7 @@ class _NavPanel extends StatelessWidget {
   final Vehicle? vehicle;
   final double startPct;
   final double t;
+  final bool simulated;
   final VoidCallback onEnd;
   final Place destination;
 
@@ -1506,40 +1647,25 @@ class _NavPanel extends StatelessWidget {
             value: t,
             minHeight: 6,
             backgroundColor: AppColors.white.withValues(alpha: 0.7),
-            color: AppColors.pink,
+            color: AppColors.teal,
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          'Simulated drive. Turn-by-turn directions need the Google Maps connection; use Google Maps for real navigation today.',
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(fontSize: 11.5),
-        ),
+        if (simulated) ...[
+          const SizedBox(height: 8),
+          Text(
+            option.estimated
+                ? 'Simulated drive on an estimated route. Turn-by-turn directions return when road routing is available.'
+                : 'Simulated drive: your live location is not available or you started from another place.',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(fontSize: 11.5),
+          ),
+        ],
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: AppButton(
-                label: 'End',
-                kind: AppButtonKind.danger,
-                onTap: onEnd,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              flex: 2,
-              child: AppButton(
-                label: 'Google Maps',
-                kind: AppButtonKind.soft,
-                onTap: () => openDirections(
-                  context,
-                  destination.lat,
-                  destination.lng,
-                  via: [for (final s in o.stops) s.place],
-                ),
-              ),
-            ),
-          ],
+        AppButton(
+          label: 'End route',
+          kind: AppButtonKind.danger,
+          expand: true,
+          onTap: onEnd,
         ),
       ],
     );

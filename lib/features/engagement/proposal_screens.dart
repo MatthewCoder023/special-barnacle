@@ -146,7 +146,7 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
                   for (var i = 0; i < p.options.length; i++)
                     (p.options[i], tally.firstChoice[i]),
                 ],
-                pinkIndex: tally.winner,
+                accentIndex: tally.winner,
               ),
               const SizedBox(height: 10),
               Text(
@@ -170,7 +170,7 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
             builder: (anchor) => AppButton(
               label: 'Close and publish outcome',
               icon: 'check',
-              kind: AppButtonKind.sky,
+              kind: AppButtonKind.cyan,
               expand: true,
               onTap: () => _close(anchor, p, tally),
             ),
@@ -254,10 +254,10 @@ class _OptionRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       decoration: BoxDecoration(
-        color: selected ? AppColors.skySoft : AppColors.white,
+        color: selected ? AppColors.cyanSoft : AppColors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: selected ? AppColors.sky : AppColors.line,
+          color: selected ? AppColors.cyan : AppColors.line,
           width: 1.4,
         ),
       ),
@@ -269,10 +269,10 @@ class _OptionRow extends StatelessWidget {
             height: 26,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: selected ? AppColors.pink : AppColors.white,
+              color: selected ? AppColors.teal : AppColors.white,
               shape: BoxShape.circle,
               border: Border.all(
-                color: selected ? AppColors.pink : AppColors.inkFaint,
+                color: selected ? AppColors.teal : AppColors.inkFaint,
                 width: 1.6,
               ),
             ),
@@ -285,12 +285,12 @@ class _OptionRow extends StatelessWidget {
                       '$rank',
                       key: ValueKey(rank),
                       style: const TextStyle(
-                        color: AppColors.white,
+                        color: AppColors.navy,
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
                       ),
                     )
-                  : const AppIcon('check', size: 14, color: AppColors.white),
+                  : const AppIcon('check', size: 14, color: AppColors.navy),
             ),
           ),
           const SizedBox(width: 12),

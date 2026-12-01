@@ -26,8 +26,8 @@ class NewsImage extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            AppColors.sky.withValues(alpha: 0.75),
-            AppColors.pink.withValues(alpha: 0.35),
+            AppColors.cyan.withValues(alpha: 0.75),
+            AppColors.teal.withValues(alpha: 0.35),
           ],
         ),
       ),
@@ -76,7 +76,7 @@ class SourceMark extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: const BoxDecoration(
-        color: AppColors.pinkSoft,
+        color: AppColors.tealSoft,
         shape: BoxShape.circle,
       ),
       child: Text(
@@ -84,7 +84,7 @@ class SourceMark extends StatelessWidget {
         style: TextStyle(
           fontSize: size * 0.5,
           fontWeight: FontWeight.w700,
-          color: AppColors.pinkDeep,
+          color: AppColors.tealDeep,
         ),
       ),
     );
@@ -342,7 +342,7 @@ class ArticleScreen extends StatelessWidget {
             ),
             Tag(
               a.philippines ? 'Philippines' : 'World',
-              tone: a.philippines ? Tone.sky : Tone.neutral,
+              tone: a.philippines ? Tone.cyan : Tone.neutral,
             ),
           ],
         ),
@@ -371,7 +371,7 @@ class ArticleScreen extends StatelessWidget {
           a.isSample
               ? 'This is a sample item. Connect the backend to see real EV news from Philippine publishers, refreshed every day.'
               : 'This is the publisher\'s own summary. The full story is on ${a.source}, and opens there.',
-          tone: a.isSample ? Tone.warning : Tone.sky,
+          tone: a.isSample ? Tone.warning : Tone.cyan,
         ),
       ],
     );

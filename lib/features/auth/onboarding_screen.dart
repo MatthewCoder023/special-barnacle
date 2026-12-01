@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
+import '../../core/widgets/brand.dart';
 import '../../core/widgets/glass.dart';
 import '../../data/seed_data.dart';
 import '../../domain/charging_rules.dart';
@@ -66,15 +67,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 padding: const EdgeInsets.fromLTRB(24, 14, 16, 0),
                 child: Row(
                   children: [
-                    const Text(
-                      'EVYAHE',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 3,
-                        color: AppColors.skyDeep,
-                      ),
-                    ),
+                    const BrandLogo(size: 21),
                     const Spacer(),
                     AnimatedOpacity(
                       opacity: last ? 0 : 1,
@@ -135,7 +128,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       width: i == _page ? 24 : 8,
                       height: 8,
                       decoration: BoxDecoration(
-                        color: i == _page ? AppColors.pink : AppColors.sky,
+                        color: i == _page ? AppColors.teal : AppColors.cyan,
                         borderRadius: BorderRadius.circular(4),
                       ),
                     ),
@@ -228,7 +221,7 @@ class _Slide extends StatelessWidget {
               children: [
                 TextSpan(
                   text: accent,
-                  style: const TextStyle(color: AppColors.pink),
+                  style: const TextStyle(color: AppColors.tealDeep),
                 ),
               ],
               style: text.headlineLarge?.copyWith(fontSize: 32),
@@ -270,7 +263,7 @@ class _CommunityDemoState extends State<_CommunityDemo> {
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AppIcon('flag', size: 16, color: AppColors.pinkDeep),
+                  AppIcon('flag', size: 16, color: AppColors.tealDeep),
                   SizedBox(width: 8),
                   Text(
                     'Weekend Convoy Tribe',
@@ -295,12 +288,12 @@ class _CommunityDemoState extends State<_CommunityDemo> {
                       height: 48,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: AppColors.skySoft,
+                        color: AppColors.cyanSoft,
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: const AppIcon(
                         'community',
-                        color: AppColors.skyDeep,
+                        color: AppColors.cyanDeep,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -335,7 +328,7 @@ class _CommunityDemoState extends State<_CommunityDemo> {
                     for (final (i, n) in const ['RC', 'JD', 'CL', 'BT'].indexed)
                       Align(
                         widthFactor: 0.72,
-                        child: Avatar(n, size: 34, pink: i.isOdd),
+                        child: Avatar(n, size: 34, accent: i.isOdd),
                       ),
                     const Spacer(),
                     AppButton(
@@ -364,7 +357,7 @@ class _CommunityDemoState extends State<_CommunityDemo> {
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AppIcon('vote', size: 16, color: AppColors.skyDeep),
+                  AppIcon('vote', size: 16, color: AppColors.cyanDeep),
                   SizedBox(width: 8),
                   Text(
                     'Poll: where to in December?',
@@ -402,7 +395,7 @@ class _EventDemoState extends State<_EventDemo> {
           children: [
             Row(
               children: [
-                const Tag('Convoy', tone: Tone.pink),
+                const Tag('Convoy', tone: Tone.teal),
                 const SizedBox(width: 8),
                 Text('Sat · 6:00 AM', style: text.bodySmall),
               ],
@@ -465,7 +458,7 @@ class _RangeDemoState extends State<_RangeDemo> {
     final trips = [SeedData.places[8], SeedData.places[10]];
     return FadeIn(
       child: AppCard(
-        color: AppColors.sky,
+        color: AppColors.cyanLight,
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

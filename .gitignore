@@ -50,5 +50,9 @@ app.*.map.json
 # Supabase project settings (copy supabase.example.json)
 /supabase.json
 
+# Mapbox public token (copy mapbox.example.json)
+/mapbox.json
+
 # `build` is a symlink to a folder outside iCloud (see README, "Building on a Mac with iCloud Desktop sync")
 /build
+/tool/brand/out/

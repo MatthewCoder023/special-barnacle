@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="90 32 332 452" fill="none">
+  <defs>
+    
+    <linearGradient id="pinNavyGrad" x1="256" y1="40" x2="256" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141E34" />
+      <stop offset="50%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#060A14" />
+    </linearGradient>
+
+    
+    <linearGradient id="electricRingGrad" x1="160" y1="160" x2="352" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00FFA8" />
+      <stop offset="100%" stop-color="#00B8FF" />
+    </linearGradient>
+
+    
+    <linearGradient id="boltFacetLight" x1="220" y1="120" x2="270" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00FFA8" />
+      <stop offset="50%" stop-color="#00E6CC" />
+      <stop offset="100%" stop-color="#00D4FF" />
+    </linearGradient>
+    <linearGradient id="boltFacetDark" x1="260" y1="210" x2="310" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00D4FF" />
+      <stop offset="60%" stop-color="#0088FF" />
+      <stop offset="100%" stop-color="#0044FF" />
+    </linearGradient>
+
+    
+    <radialGradient id="baseGlow" cx="256" cy="455" r="110" fx="256" fy="455" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00FFA8" stop-opacity="0.35" />
+      <stop offset="50%" stop-color="#00D4FF" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#00D4FF" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  
+  <ellipse cx="256" cy="455" rx="100" ry="24" fill="url(#baseGlow)" />
+  <ellipse cx="256" cy="455" rx="100" ry="24" stroke="#00FFA8" stroke-width="4" stroke-opacity="0.5" fill="none" />
+
+  
+  <path d="M 256,40 C 145,40 100,125 100,215 C 100,320 220,430 256,450 C 292,430 412,320 412,215 C 412,125 367,40 256,40 Z" fill="url(#pinNavyGrad)" stroke="#1E2A44" stroke-width="3" />
+
+  
+  <circle cx="256" cy="215" r="95" fill="#070C18" stroke="#131D33" stroke-width="4" />
+
+  
+  <circle cx="256" cy="215" r="76" stroke="url(#electricRingGrad)" stroke-width="12" fill="none" stroke-linecap="round" opacity="0.95" />
+
+  
+  <g id="EVyahe_Map_Thunderbolt">
+    
+    <path d="M 314 105 L 202 248 L 246 248 L 221 366 L 273 226 L 243 226 Z" fill="url(#boltFacetLight)" />
+    
+    <path d="M 314 105 L 273 226 L 243 226 L 221 366 L 333 216 L 278 216 Z" fill="url(#boltFacetDark)" />
+  </g>
+</svg>

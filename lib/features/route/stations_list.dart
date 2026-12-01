@@ -160,7 +160,7 @@ class _StationCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
-        color: recommended ? AppColors.skyMist : AppColors.white,
+        color: recommended ? AppColors.cyanMist : AppColors.white,
         onTap: () => pushScreen(context, StationDetailScreen(stationId: s.id)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -168,7 +168,7 @@ class _StationCard extends StatelessWidget {
             if (recommended)
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
-                child: Tag('Recommended', tone: Tone.pink, icon: 'star'),
+                child: Tag('Recommended', tone: Tone.teal, icon: 'star'),
               ),
             Row(
               children: [

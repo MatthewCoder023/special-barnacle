@@ -66,6 +66,47 @@ Map<String, List<Row>> _groupBy(List<Row> rows, String key) {
 /// rows. Child rows
 /// (members, replies, votes, RSVPs, reports and so on) are folded into their
 /// parent models, matching how the screens read them.
+StatusReport _statusReport(Row s) => StatusReport(
+  userId: s['user_id'] as String,
+  working: s['working'] as bool,
+  note: s['note'] as String? ?? '',
+  createdAt: _time(s['created_at']),
+);
+
+CheckIn _checkIn(Row c) => CheckIn(
+  userId: c['user_id'] as String,
+  charging: c['charging'] as bool,
+  createdAt: _time(c['created_at']),
+);
+
+/// Tables reloaded on their own to keep station status and queues current.
+const stationActivityTables = ['status_reports', 'check_ins'];
+
+/// Replaces every station's status reports and check-ins with the rows in
+/// [tables], keyed by the names in [stationActivityTables].
+void applyStationActivity(
+  List<Station> stations,
+  Map<String, List<Row>> tables,
+) {
+  final reportsOf = _groupBy(
+    tables['status_reports'] ?? const [],
+    'station_id',
+  );
+  final checkInsOf = _groupBy(tables['check_ins'] ?? const [], 'station_id');
+  for (final st in stations) {
+    st.reports
+      ..clear()
+      ..addAll([
+        for (final r in reportsOf[st.id] ?? const <Row>[]) _statusReport(r),
+      ]);
+    st.checkIns
+      ..clear()
+      ..addAll([
+        for (final c in checkInsOf[st.id] ?? const <Row>[]) _checkIn(c),
+      ]);
+  }
+}
+
 RemoteSnapshot buildSnapshot(Map<String, List<Row>> tables) {
   List<Row> rows(String name) => tables[name] ?? const [];
 
@@ -369,21 +410,10 @@ RemoteSnapshot buildSnapshot(Map<String, List<Row>> tables) {
         source: r['source'] as String,
         sourceDate: _date(r['source_date']),
         reports: [
-          for (final s in reportsOf[r['id']] ?? const <Row>[])
-            StatusReport(
-              userId: s['user_id'] as String,
-              working: s['working'] as bool,
-              note: s['note'] as String? ?? '',
-              createdAt: _time(s['created_at']),
-            ),
+          for (final s in reportsOf[r['id']] ?? const <Row>[]) _statusReport(s),
         ],
         checkIns: [
-          for (final c in checkInsOf[r['id']] ?? const <Row>[])
-            CheckIn(
-              userId: c['user_id'] as String,
-              charging: c['charging'] as bool,
-              createdAt: _time(c['created_at']),
-            ),
+          for (final c in checkInsOf[r['id']] ?? const <Row>[]) _checkIn(c),
         ],
       ),
   ];

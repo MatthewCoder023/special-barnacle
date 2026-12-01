@@ -14,7 +14,7 @@ import '../theme/app_colors.dart';
 /// - [glassCard] is a translucent fill with a light edge and no blur. Cards
 ///   in long lists use it, so scrolling stays smooth on mid-range phones.
 ///
-/// Both sit on [AppBackdrop], the soft sky-and-pink wash that gives the glass
+/// Both sit on [AppBackdrop], the soft cyan-and-teal wash that gives the glass
 /// something to show through.
 class Glass extends StatelessWidget {
   const Glass({
@@ -108,7 +108,7 @@ BoxDecoration glassCard({
   );
 }
 
-/// Soft sky-and-pink wash behind every screen. It is static (no animation or
+/// Soft cyan-and-teal wash behind every screen. It is static (no animation or
 /// blur), so it costs almost nothing to paint.
 class AppBackdrop extends StatelessWidget {
   const AppBackdrop({super.key, required this.child});
@@ -125,8 +125,8 @@ class AppBackdrop extends StatelessWidget {
             center: const Alignment(-1.1, -1.0),
             radius: 1.25,
             colors: [
-              AppColors.sky.withValues(alpha: 0.42),
-              AppColors.sky.withValues(alpha: 0.0),
+              AppColors.cyan.withValues(alpha: 0.20),
+              AppColors.cyan.withValues(alpha: 0.0),
             ],
           ),
         ),
@@ -136,8 +136,8 @@ class AppBackdrop extends StatelessWidget {
               center: const Alignment(1.2, 0.35),
               radius: 1.0,
               colors: [
-                AppColors.pink.withValues(alpha: 0.16),
-                AppColors.pink.withValues(alpha: 0.0),
+                AppColors.teal.withValues(alpha: 0.12),
+                AppColors.teal.withValues(alpha: 0.0),
               ],
             ),
           ),
@@ -147,8 +147,8 @@ class AppBackdrop extends StatelessWidget {
                 center: const Alignment(-0.6, 1.25),
                 radius: 1.0,
                 colors: [
-                  AppColors.sky.withValues(alpha: 0.30),
-                  AppColors.sky.withValues(alpha: 0.0),
+                  AppColors.cyan.withValues(alpha: 0.14),
+                  AppColors.cyan.withValues(alpha: 0.0),
                 ],
               ),
             ),

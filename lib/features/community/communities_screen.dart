@@ -171,13 +171,13 @@ class CommunityCard extends StatelessWidget {
                   height: 46,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: c.isTribe ? AppColors.pinkSoft : AppColors.skySoft,
+                    color: c.isTribe ? AppColors.tealSoft : AppColors.cyanSoft,
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: AppIcon(
                     c.isTribe ? 'flag' : 'community',
                     size: 20,
-                    color: c.isTribe ? AppColors.pinkDeep : AppColors.skyDeep,
+                    color: c.isTribe ? AppColors.tealDeep : AppColors.cyanDeep,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -225,7 +225,7 @@ class CommunityCard extends StatelessWidget {
                     tone: Tone.success,
                     icon: 'check',
                   ),
-                if (role != null) Tag(role.label, tone: Tone.pink),
+                if (role != null) Tag(role.label, tone: Tone.teal),
                 if (pending)
                   const Tag('Waiting for admin approval', tone: Tone.warning),
                 if (state.hasRequested(c))

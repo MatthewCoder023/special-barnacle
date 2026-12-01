@@ -241,7 +241,7 @@ class _Header extends StatelessWidget {
     }
 
     return AppCard(
-      color: AppColors.sky,
+      color: AppColors.cyanLight,
       border: false,
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -318,7 +318,7 @@ class _FeedTabState extends State<_FeedTab> {
                   child: AppButton(
                     label: 'Announce',
                     icon: 'megaphone',
-                    kind: AppButtonKind.sky,
+                    kind: AppButtonKind.cyan,
                     onTap: () =>
                         showNewPostSheet(context, c, announcement: true),
                   ),
@@ -367,7 +367,7 @@ class _FeedTabState extends State<_FeedTab> {
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: AppCard(
-                color: a.pinned ? AppColors.skyMist : AppColors.white,
+                color: a.pinned ? AppColors.cyanMist : AppColors.white,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -376,7 +376,7 @@ class _FeedTabState extends State<_FeedTab> {
                         if (a.pinned) ...[
                           const Tag(
                             'Pinned',
-                            tone: Tone.pink,
+                            tone: Tone.teal,
                             icon: 'bookmark',
                           ),
                           const SizedBox(width: 8),
@@ -397,7 +397,7 @@ class _FeedTabState extends State<_FeedTab> {
                                 'bookmark',
                                 size: 17,
                                 color: a.pinned
-                                    ? AppColors.pinkDeep
+                                    ? AppColors.tealDeep
                                     : AppColors.inkFaint,
                               ),
                             ),
@@ -621,7 +621,7 @@ class _ProposalCard extends StatelessWidget {
                 ),
                 Tag(p.ranked ? 'Ranked choice' : 'Single choice'),
                 if (voted)
-                  const Tag('You voted', tone: Tone.pink, icon: 'check'),
+                  const Tag('You voted', tone: Tone.teal, icon: 'check'),
               ],
             ),
             const SizedBox(height: 10),
@@ -632,8 +632,8 @@ class _ProposalCard extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: (tally.totalVotes / p.quorum).clamp(0, 1).toDouble(),
                 minHeight: 7,
-                backgroundColor: AppColors.skySoft,
-                color: tally.quorumMet ? AppColors.success : AppColors.sky,
+                backgroundColor: AppColors.cyanSoft,
+                color: tally.quorumMet ? AppColors.success : AppColors.cyan,
               ),
             ),
             const SizedBox(height: 6),
@@ -693,7 +693,7 @@ class _VoiceTab extends StatelessWidget {
                 child: AppButton(
                   label: 'Compile',
                   icon: 'document',
-                  kind: AppButtonKind.sky,
+                  kind: AppButtonKind.cyan,
                   onTap: () => pushScreen(
                     context,
                     CompileSummaryScreen(communityId: c.id),
@@ -709,7 +709,7 @@ class _VoiceTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: AppCard(
-                color: AppColors.pinkSoft,
+                color: AppColors.tealSoft,
                 border: false,
                 onTap: () => pushScreen(context, SummaryScreen(summary: s)),
                 child: Row(
@@ -717,7 +717,7 @@ class _VoiceTab extends StatelessWidget {
                     const AppIcon(
                       'document',
                       size: 20,
-                      color: AppColors.pinkDeep,
+                      color: AppColors.tealDeep,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -738,7 +738,7 @@ class _VoiceTab extends StatelessWidget {
                     const AppIcon(
                       'chevron',
                       size: 16,
-                      color: AppColors.pinkDeep,
+                      color: AppColors.tealDeep,
                     ),
                   ],
                 ),
@@ -894,7 +894,7 @@ class _MembersTab extends StatelessWidget {
                         const SizedBox(width: 6),
                       ],
                       if (entry.value != GroupRole.member)
-                        Tag(entry.value.label, tone: Tone.pink),
+                        Tag(entry.value.label, tone: Tone.teal),
                       if (canAct) ...[
                         const SizedBox(width: 6),
                         Builder(
@@ -965,7 +965,7 @@ class _RequestCard extends StatelessWidget {
     final meetsModel =
         c.criteriaModel == null || user?.vehicle?.name == c.criteriaModel;
     return AppCard(
-      color: AppColors.pinkSoft,
+      color: AppColors.tealSoft,
       border: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -976,7 +976,7 @@ class _RequestCard extends StatelessWidget {
                 user?.initials ?? '?',
                 imageUrl: user?.avatarUrl,
                 imageBytes: user?.avatarBytes,
-                pink: true,
+                accent: true,
               ),
               const SizedBox(width: 12),
               Expanded(
