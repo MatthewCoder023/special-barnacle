@@ -98,7 +98,8 @@ class _EventsPanelState extends State<EventsPanel> {
                   message: 'Events from your communities and tribes, and public events, appear here.',
                 ),
               for (final (i, e) in list.indexed)
-                FadeIn(
+                FadeIn.list(
+                  key: ValueKey(e.id),
                   index: i,
                   child: EventCard(event: e),
                 ),
@@ -164,15 +165,11 @@ class EventCalendar extends StatelessWidget {
             children: [
               const SizedBox(width: 6),
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: duration,
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [...previous, ?current],
-                  ),
+                child: AppValueTransition(
+                  value: month,
+                  alignment: Alignment.centerLeft,
                   child: Text(
                     '${_monthNames[month.month - 1]} ${month.year}',
-                    key: ValueKey(month),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
@@ -417,9 +414,12 @@ class EventCard extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       Tag(e.type.label, tone: Tone.teal),
-                      Tag(
-                        '${e.attendeeCount} of ${e.capacity} going',
-                        tone: Tone.neutral,
+                      AppValueTransition(
+                        value: (e.attendeeCount, e.capacity),
+                        child: Tag(
+                          '${e.attendeeCount} of ${e.capacity} going',
+                          tone: Tone.neutral,
+                        ),
                       ),
                       if (going)
                         const Tag('Going', tone: Tone.success, icon: 'check'),

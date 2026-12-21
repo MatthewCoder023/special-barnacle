@@ -10,6 +10,7 @@ import '../../data/models.dart';
 import '../../data/seed_data.dart';
 import '../../domain/charging_rules.dart';
 import '../../domain/community_rules.dart';
+import '../../domain/route_planner.dart';
 import '../../state/app_state.dart';
 import '../shared/shared_widgets.dart';
 import 'station_detail_screen.dart';
@@ -83,7 +84,7 @@ class _StartLine extends StatelessWidget {
       'battery',
       'From ${state.location.name} with ${v.name} at ${state.batteryPct.round()}% '
           '(about ${ChargingRules.remainingRangeKm(v, state.batteryPct).round()} km${v.hasEngine ? ' electric' : ''}). '
-          'Change the battery level on the Charging tab.',
+          'Change the battery level on the Route tab.',
     );
   }
 }
@@ -197,7 +198,10 @@ class _RangeCheckScreenState extends State<RangeCheckScreen> {
   }
 }
 
-/// Checks a trip and suggests at most one charging stop near the route.
+/// Checks a trip in a list view. It uses the same planner as the Route tab
+/// (`AppState.routeService`): up to two charging stops, the driver's safety
+/// reserve and charge-to level, and Mapbox road distances when signed in.
+/// It shows the option the Route tab recommends.
 class TripCheckScreen extends StatefulWidget {
   const TripCheckScreen({super.key});
 
@@ -207,7 +211,20 @@ class TripCheckScreen extends StatefulWidget {
 
 class _TripCheckScreenState extends State<TripCheckScreen> {
   Place? _dest;
-  double _chargeTo = 80;
+
+  /// Options for the current inputs, and the inputs they were planned for.
+  Future<List<RouteOption>>? _options;
+  String? _planKey;
+
+  String _keyFor(AppState state, Place dest) => [
+    dest.name,
+    state.location.lat,
+    state.location.lng,
+    state.batteryPct.round(),
+    state.me.vehicle?.name,
+    state.me.chargeToPct,
+    state.me.reservePct,
+  ].join('|');
 
   @override
   Widget build(BuildContext context) {
@@ -215,31 +232,31 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
     final v = state.me.vehicle!;
     final here = state.location;
     final dest = _dest;
-    final plan = dest == null
-        ? null
-        : ChargingRules.planTrip(
-            vehicle: v,
-            batteryPct: state.batteryPct,
-            lat: here.lat,
-            lng: here.lng,
-            destination: dest,
-            stations: state.stations,
-            now: state.now,
-            chargeToPct: _chargeTo,
-          );
-    final stop = plan?.stop;
     final text = Theme.of(context).textTheme;
+    if (dest != null && _keyFor(state, dest) != _planKey) {
+      _planKey = _keyFor(state, dest);
+      _options = state.routeService.plan(
+        origin: here,
+        destination: dest,
+        vehicle: v,
+        batteryPct: state.batteryPct,
+        stations: state.stations,
+        now: state.now,
+        chargeToPct: state.me.chargeToPct.toDouble(),
+        reservePct: state.me.reservePct.toDouble(),
+      );
+    }
 
     return DetailScaffold(
       title: 'Trip check',
-      bottom: plan == null || plan.result == TripResult.notFeasible
+      bottom: dest == null
           ? null
           : AppButton(
               label: 'Plan this route',
               icon: 'route',
               expand: true,
-              // The Route tab plans the road route and its charging stops.
-              onTap: () => routeInApp(context, dest!),
+              // The Route tab shows every option on the map and navigates.
+              onTap: () => routeInApp(context, dest),
             ),
       children: [
         const _StartLine(),
@@ -248,134 +265,176 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
           value: _dest,
           onPicked: (p) => setState(() => _dest = p),
         ),
-        const SizedBox(height: 14),
-        FieldLabel('Charge to ${_chargeTo.round()}% at the stop'),
-        Slider(
-          value: _chargeTo,
-          min: 50,
-          max: 100,
-          divisions: 10,
-          onChanged: (x) => setState(() => _chargeTo = x),
+        const SizedBox(height: 10),
+        InfoRow(
+          'sliders',
+          'Keeps a ${state.me.reservePct}% safety reserve and charges to ${state.me.chargeToPct}% at each stop. Change these on the Route tab or in My EV.',
         ),
-        const SizedBox(height: 6),
-        Swap(
-          id: '${dest?.name}${plan?.result}${stop?.id}',
-          child: plan == null
-              ? const EmptyState(
-                  icon: 'route',
-                  title: 'Choose a destination',
-                  message: 'If the trip is beyond your range, one compatible charging stop within 2 km of the route is suggested.',
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AppCard(
-                      color: switch (plan.result) {
-                        TripResult.direct => AppColors.successSoft,
-                        TripResult.withStop => AppColors.cyanSoft,
-                        TripResult.notFeasible => AppColors.dangerSoft,
-                      },
-                      border: false,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(switch (plan.result) {
-                            TripResult.direct => 'Feasible without charging',
-                            TripResult.withStop =>
-                              'Feasible with one charging stop',
-                            TripResult.notFeasible =>
-                              'Not feasible with one stop',
-                          }, style: text.titleMedium),
-                          const SizedBox(height: 10),
-                          InfoRow(
-                            'route',
-                            'About ${km(plan.roadKm)} by road; your range is about ${km(plan.rangeKm)}',
-                            color: AppColors.ink,
-                          ),
-                          if (plan.result == TripResult.direct)
-                            InfoRow(
-                              'battery',
-                              'About ${plan.batteryOnArrival.round()}% left on arrival',
-                              color: AppColors.ink,
-                            ),
-                          if (plan.result == TripResult.notFeasible)
-                            InfoRow(
-                              'info',
-                              v.hasEngine
-                                  ? 'No single stop near the route covers it on electricity; your engine can extend the range.'
-                                  : 'No compatible station within 2 km of the route can be reached and still get you to the destination. EVyahe plans one stop at most.',
-                              color: AppColors.ink,
-                            ),
-                        ],
+        const SizedBox(height: 10),
+        dest == null
+            ? const EmptyState(
+                icon: 'route',
+                title: 'Choose a destination',
+                message: 'If the trip is beyond your range, up to two compatible charging stops within 2 km of the route are suggested, as on the Route tab.',
+              )
+            : FutureBuilder<List<RouteOption>>(
+                key: ValueKey(_planKey),
+                future: _options,
+                builder: (context, snapshot) {
+                  final options = snapshot.data;
+                  if (options == null) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 32),
+                      child: Center(
+                        child: AppLoadingIndicator(label: 'Finding routes'),
                       ),
+                    );
+                  }
+                  return FadeIn(
+                    child: _TripResult(
+                      options: options,
+                      vehicle: v,
+                      here: here,
+                      dest: dest,
                     ),
-                    if (stop != null) ...[
-                      const SizedBox(height: 14),
-                      AppCard(
-                        onTap: () => pushScreen(
-                          context,
-                          StationDetailScreen(stationId: stop.id),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Tag(
-                              'Suggested charging stop',
-                              tone: Tone.teal,
-                              icon: 'charging',
-                            ),
-                            const SizedBox(height: 10),
-                            RouteStrip(
-                              from: here.name,
-                              to: dest!.name,
-                              via: stop.city,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(stop.name, style: text.titleSmall),
-                            InfoRow(
-                              'route',
-                              '${km(plan.kmToStop)} to the stop, arriving at about ${plan.batteryAtStop.round()}%',
-                            ),
-                            InfoRow(
-                              'charging',
-                              'Charge to ${_chargeTo.round()}%, then ${km(plan.kmFromStop)} to the destination, arriving at about ${plan.batteryAtDestination.round()}%',
-                            ),
-                            InfoRow(
-                              'info',
-                              ChargingRules.condition(stop, state.now).label,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      StationMap(
-                        height: 160,
-                        me: here,
-                        route: [
-                          here,
-                          Place(stop.name, stop.lat, stop.lng),
-                          dest,
-                        ],
-                        pins: [
-                          MapPin(
-                            lat: stop.lat,
-                            lng: stop.lng,
-                            label: stop.name,
-                            tone: Tone.teal,
-                          ),
-                          MapPin(
-                            lat: dest.lat,
-                            lng: dest.lng,
-                            label: dest.name,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-        ),
+                  );
+                },
+              ),
         const SizedBox(height: 14),
-        Text(_estimateNote, style: text.bodySmall),
+        Text(
+          state.isRemote
+              ? 'Signed in, distances and times come from Mapbox road data when available; otherwise they are estimates and marked as such. Traffic changes and temperature are not accounted for.'
+              : _estimateNote,
+          style: text.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+/// The recommended option (the first feasible one, as on the Route tab), or
+/// the best attempt when none is feasible.
+class _TripResult extends StatelessWidget {
+  const _TripResult({
+    required this.options,
+    required this.vehicle,
+    required this.here,
+    required this.dest,
+  });
+
+  final List<RouteOption> options;
+  final Vehicle vehicle;
+  final Place here;
+  final Place dest;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final text = Theme.of(context).textTheme;
+    final best = options.where((o) => o.feasible).firstOrNull;
+    final shown = best ?? options.firstOrNull;
+    if (shown == null) return const SizedBox.shrink();
+    final stops = shown.stops;
+    final range = ChargingRules.remainingRangeKm(vehicle, state.batteryPct);
+    final title = best == null
+        ? vehicle.hasEngine
+              ? 'Not on electricity alone'
+              : 'Not feasible with up to two stops'
+        : stops.isEmpty
+        ? 'Feasible without charging'
+        : 'Feasible with ${plural(stops.length, 'charging stop')}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AppCard(
+          color: best == null
+              ? AppColors.dangerSoft
+              : stops.isEmpty
+              ? AppColors.successSoft
+              : AppColors.cyanSoft,
+          border: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: text.titleMedium),
+              const SizedBox(height: 10),
+              InfoRow(
+                'route',
+                '${shown.estimated ? 'About ' : ''}${km(shown.km)}${shown.estimated ? ' (estimated)' : ' by road'}, ${minutes(shown.minutes)} including charging; your range is about ${km(range)}',
+                color: AppColors.ink,
+              ),
+              if (shown.batteryOnArrival != null)
+                InfoRow(
+                  'battery',
+                  'About ${shown.batteryOnArrival!.round()}% left on arrival',
+                  color: AppColors.ink,
+                ),
+              if (shown.note != null)
+                InfoRow('info', shown.note!, color: AppColors.ink),
+            ],
+          ),
+        ),
+        for (final (i, stop) in stops.indexed) ...[
+          const SizedBox(height: 12),
+          AppCard(
+            onTap: () => pushScreen(
+              context,
+              StationDetailScreen(stationId: stop.station.id),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Tag(
+                  stops.length == 1
+                      ? 'Suggested charging stop'
+                      : 'Charging stop ${i + 1} of ${stops.length}',
+                  tone: Tone.teal,
+                  icon: 'charging',
+                ),
+                const SizedBox(height: 10),
+                Text(stop.station.name, style: text.titleSmall),
+                InfoRow(
+                  'route',
+                  '${km(stop.kmFromPrevious)} from the ${i == 0 ? 'start' : 'previous stop'}, arriving at about ${stop.arriveBattery.round()}%',
+                ),
+                InfoRow(
+                  'charging',
+                  'Charge to ${stop.chargeToPct.round()}%, about ${minutes(stop.chargeMinutes)}',
+                ),
+                InfoRow(
+                  'info',
+                  ChargingRules.condition(stop.station, state.now).label,
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (stops.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          StationMap(
+            height: 160,
+            me: here,
+            route: [here, for (final s in stops) s.place, dest],
+            pins: [
+              for (final s in stops)
+                MapPin(
+                  lat: s.station.lat,
+                  lng: s.station.lng,
+                  label: s.station.name,
+                  tone: Tone.teal,
+                ),
+              MapPin(lat: dest.lat, lng: dest.lng, label: dest.name),
+            ],
+          ),
+        ],
+        if (options.length > 1) ...[
+          const SizedBox(height: 10),
+          Text(
+            '${plural(options.length - 1, 'other option')} on the Route tab.',
+            style: text.bodySmall,
+          ),
+        ],
       ],
     );
   }
@@ -392,6 +451,7 @@ class CostComparisonScreen extends StatefulWidget {
 class _CostComparisonScreenState extends State<CostComparisonScreen> {
   double _monthlyKm = 1000;
   double _share = 60;
+  bool _dragging = false;
   final _home = TextEditingController(text: '15.55');
   final _public = TextEditingController(text: '35.00');
   final _fuel = TextEditingController(text: '60.00');
@@ -481,7 +541,9 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                           color: AppColors.cyanSoft,
                           alignment: Alignment.centerLeft,
                           child: AnimatedFractionallySizedBox(
-                            duration: AppMotion.of(context, AppMotion.fast),
+                            duration: _dragging
+                                ? Duration.zero
+                                : AppMotion.of(context, AppMotion.fast),
                             curve: AppMotion.move,
                             widthFactor:
                                 (r.$2 /
@@ -515,6 +577,8 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
           min: 200,
           max: 3000,
           divisions: 28,
+          onChangeStart: (_) => setState(() => _dragging = true),
+          onChangeEnd: (_) => setState(() => _dragging = false),
           onChanged: (x) => setState(() => _monthlyKm = x),
         ),
         if (hybrid) ...[
@@ -524,6 +588,8 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
             min: 0,
             max: 100,
             divisions: 20,
+            onChangeStart: (_) => setState(() => _dragging = true),
+            onChangeEnd: (_) => setState(() => _dragging = false),
             onChanged: (x) => setState(() => _share = x),
           ),
           Text(

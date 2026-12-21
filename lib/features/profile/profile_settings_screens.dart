@@ -17,6 +17,34 @@ import '../events/event_detail_screen.dart';
 
 // ───────────────────────────── Profile photo ─────────────────────────────
 
+/// Only the photo travels between Profile and Edit. The camera button and
+/// surrounding ring stay in the profile card.
+class ProfileAvatar extends StatelessWidget {
+  const ProfileAvatar({super.key, required this.user, required this.size});
+
+  final AppUser user;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppHero(
+      tag: 'profile-photo-${user.id}',
+      child: FittedBox(
+        // Keep initials proportional and styled in the navigator's overlay.
+        child: DefaultTextStyle(
+          style: DefaultTextStyle.of(context).style,
+          child: Avatar(
+            user.initials,
+            size: size,
+            imageUrl: user.avatarUrl,
+            imageBytes: user.avatarBytes,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Opens a menu on the control behind [anchor] to choose or remove the
 /// profile photo. The photo is resized on the device before it is stored.
 Future<void> changePhoto(BuildContext anchor) async {
@@ -105,14 +133,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         onTap: ready ? _save : null,
       ),
       children: [
-        Center(
-          child: Avatar(
-            me.initials,
-            size: 96,
-            imageUrl: me.avatarUrl,
-            imageBytes: me.avatarBytes,
-          ),
-        ),
+        Center(child: ProfileAvatar(user: me, size: 96)),
         const SizedBox(height: 10),
         Center(
           child: Builder(
@@ -331,7 +352,7 @@ class VehicleScreen extends StatelessWidget {
                 Text(
                   switch (me.verification) {
                     VerificationStatus.verified => 'Your posts and reviews show the verified-owner label, and you can join groups that require it.',
-                    VerificationStatus.pending => 'The platform administrator is reviewing your proof. The document is deleted after the decision.',
+                    VerificationStatus.pending => 'Your request is with the platform administrator, who may contact you to confirm ownership.',
                     _ => 'Some communities and tribes admit verified owners only. Submit minimal proof of ownership, such as the name and plate lines of your registration.',
                   },
                   style: const TextStyle(
@@ -438,17 +459,11 @@ class _MyActivityScreenState extends State<MyActivityScreen> {
           onChanged: (i) => setState(() => _tab = i),
         ),
         const SizedBox(height: 16),
-        AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.standard),
-          switchInCurve: AppMotion.enter,
-          switchOutCurve: AppMotion.leave,
-          layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.topCenter,
-            children: [...previous, ?current],
-          ),
+        AppValueTransition(
+          value: _tab,
+          alignment: Alignment.topCenter,
           child: _tab == 0
               ? Column(
-                  key: const ValueKey('memberships'),
                   children: [
                     if (groups.isEmpty)
                       const EmptyState(
@@ -458,7 +473,8 @@ class _MyActivityScreenState extends State<MyActivityScreen> {
                             'Join a community or tribe from the Community tab.',
                       ),
                     for (final (i, c) in groups.indexed)
-                      FadeIn(
+                      FadeIn.list(
+                        key: ValueKey(c.id),
                         index: i,
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 8),
@@ -513,7 +529,6 @@ class _MyActivityScreenState extends State<MyActivityScreen> {
                   ],
                 )
               : Column(
-                  key: const ValueKey('activity'),
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
@@ -768,6 +783,9 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     if (_next.text.length < 8) {
       return 'The new password needs at least 8 characters.';
     }
+    if (!isStrongPassword(_next.text)) {
+      return 'Use both letters and numbers in the new password.';
+    }
     if (_next.text == _current.text) {
       return 'Choose a password different from the current one.';
     }
@@ -831,7 +849,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                     ),
                   ),
                 AppButton(
-                  label: _busy ? 'Please wait' : 'Change password',
+                  label: 'Change password',
+                  busy: _busy,
                   expand: true,
                   onTap: !_busy && missing == null ? _submit : null,
                 ),

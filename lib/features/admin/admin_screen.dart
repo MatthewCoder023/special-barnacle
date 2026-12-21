@@ -253,7 +253,7 @@ class _Verifications extends StatelessWidget {
     return Column(
       children: [
         const NoticeBox(
-          'Owners submit minimal proof of ownership. The document is deleted once you decide.',
+          'Owners ask to be verified from their profile. Document upload is not connected yet, so check ownership with the owner directly before deciding.',
           icon: 'lock',
         ),
         const SizedBox(height: 12),
@@ -400,7 +400,7 @@ class _Reference extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         for (final (i, d) in state.referenceData.indexed)
-          FadeIn(
+          FadeIn.list(
             index: i,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -443,7 +443,8 @@ class _Audit extends StatelessWidget {
     return Column(
       children: [
         for (final (i, e) in entries.indexed)
-          FadeIn(
+          FadeIn.list(
+            key: ObjectKey(e),
             index: i,
             child: Container(
               margin: const EdgeInsets.only(bottom: 8),

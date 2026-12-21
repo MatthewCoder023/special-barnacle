@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'core/config/mapbox_config.dart';
 
 import 'core/theme/app_colors.dart';
+import 'core/widgets/basics.dart';
 import 'core/widgets/brand.dart';
 import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
@@ -45,15 +46,44 @@ class EvyaheApp extends StatelessWidget {
       title: 'EVyahe',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      home: const _Root(),
+      home: const AppRoot(),
     );
   }
 }
 
 /// Shows the welcome flow when signed out and the app shell when signed in.
 /// The two crossfade so there is never a blank frame between them.
-class _Root extends StatelessWidget {
-  const _Root();
+class AppRoot extends StatefulWidget {
+  const AppRoot({super.key});
+
+  @override
+  State<AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends State<AppRoot> with SingleTickerProviderStateMixin {
+  // Share a single entrance across session restoration and onboarding.
+  // No screen waits for the wordmark to finish.
+  late final _intro = AnimationController(
+    vsync: this,
+    duration: AppMotion.slow,
+  );
+  late final _reveal = _intro.drive(CurveTween(curve: AppMotion.enter));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context)) {
+      _intro.value = 1;
+    } else if (_intro.isDismissed) {
+      _intro.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -63,43 +93,36 @@ class _Root extends StatelessWidget {
     final restoring = context.select<AppState, bool>(
       (s) => s.loading && s.currentUser == null,
     );
-    return AnimatedSwitcher(
-      duration: AppMotion.of(context, AppMotion.slow),
-      switchInCurve: AppMotion.enter,
-      switchOutCurve: AppMotion.leave,
+    return AppValueTransition(
+      value: (user, restoring),
+      duration: AppMotion.slow,
       child: user != null
-          ? AppShell(key: ValueKey(user))
+          ? const AppShell()
           : restoring
-          ? const _Loading(key: ValueKey('loading'))
-          : const WelcomeScreen(key: ValueKey('welcome')),
+          ? _Loading(logoReveal: _reveal)
+          : WelcomeScreen(logoReveal: _reveal),
     );
   }
 }
 
 class _Loading extends StatelessWidget {
-  const _Loading({super.key});
+  const _Loading({required this.logoReveal});
+
+  final Animation<double> logoReveal;
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    return Scaffold(
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            BrandLogo(size: 30),
-            SizedBox(height: 28),
-            SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(
-                color: AppColors.cyan,
-                strokeWidth: 2.5,
-              ),
-            ),
-            SizedBox(height: 14),
-            Text(
-              'Loading your communities',
-              style: TextStyle(color: AppColors.inkSoft),
+            BrandLogo(size: 30, reveal: logoReveal),
+            const SizedBox(height: 28),
+            const AppLoadingIndicator(
+              stacked: true,
+              label: 'Loading your communities',
+              textStyle: TextStyle(color: AppColors.inkSoft),
             ),
           ],
         ),

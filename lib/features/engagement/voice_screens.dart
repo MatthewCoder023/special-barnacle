@@ -35,7 +35,6 @@ class _ConcernCardState extends State<ConcernCard> {
     final station = state.stationById(k.stationId);
     final mine = k.supporters.contains(state.me.id);
     final canSupport = state.canParticipate && c != null && state.isMemberOf(c);
-    final duration = AppMotion.of(context, AppMotion.standard);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -51,9 +50,12 @@ class _ConcernCardState extends State<ConcernCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        k.title,
-                        style: Theme.of(context).textTheme.titleSmall,
+                      Semantics(
+                        expanded: _open,
+                        child: Text(
+                          k.title,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -79,6 +81,7 @@ class _ConcernCardState extends State<ConcernCard> {
                   label: mine ? 'Withdraw support' : 'Support this concern',
                   child: AnimatedContainer(
                     duration: AppMotion.of(context, AppMotion.fast),
+                    curve: AppMotion.move,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 8,
@@ -89,11 +92,14 @@ class _ConcernCardState extends State<ConcernCard> {
                     ),
                     child: Column(
                       children: [
-                        Text(
-                          '+${k.supporters.length}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: mine ? AppColors.navy : AppColors.tealDeep,
+                        AppValueTransition(
+                          value: k.supporters.length,
+                          child: Text(
+                            '+${k.supporters.length}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: mine ? AppColors.navy : AppColors.tealDeep,
+                            ),
                           ),
                         ),
                         Text(
@@ -110,95 +116,91 @@ class _ConcernCardState extends State<ConcernCard> {
                 ),
               ],
             ),
-            AnimatedSize(
-              duration: duration,
-              curve: AppMotion.move,
-              alignment: Alignment.topCenter,
-              child: !_open
-                  ? const SizedBox(width: double.infinity)
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            k.details,
-                            style: const TextStyle(color: AppColors.inkSoft),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Filed by ${state.userName(k.authorId)} · ${fmtDate(k.createdAt)}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          if (k.hasPhoto)
-                            Container(
-                              margin: const EdgeInsets.only(top: 10),
-                              height: 90,
-                              width: double.infinity,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: AppColors.cyanMist,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: AppColors.line),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AppIcon(
-                                    'camera',
-                                    size: 18,
-                                    color: AppColors.inkFaint,
-                                  ),
-                                  SizedBox(width: 8),
-                                  Text(
-                                    'Evidence photo attached',
-                                    style: TextStyle(
-                                      color: AppColors.inkSoft,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ],
+            AppReveal(
+              expanded: _open,
+              builder: (context) => Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      k.details,
+                      style: const TextStyle(color: AppColors.inkSoft),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Filed by ${state.userName(k.authorId)} · ${fmtDate(k.createdAt)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (k.hasPhoto)
+                      Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        height: 90,
+                        width: double.infinity,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppColors.cyanMist,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.line),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppIcon(
+                              'camera',
+                              size: 18,
+                              color: AppColors.inkFaint,
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Evidence photo attached',
+                              style: TextStyle(
+                                color: AppColors.inkSoft,
+                                fontSize: 13,
                               ),
                             ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              if (station != null)
-                                AppButton(
-                                  label: station.name,
-                                  icon: 'charging',
-                                  kind: AppButtonKind.soft,
-                                  small: true,
-                                  onTap: () => pushScreen(
-                                    context,
-                                    StationDetailScreen(stationId: station.id),
-                                  ),
-                                ),
-                              const Spacer(),
-                              Pressable(
-                                label: 'Report this concern',
-                                onTap: () => showReportSheet(
-                                  context,
-                                  type: 'concern',
-                                  id: k.id,
-                                  title:
-                                      'Concern "${k.title}" by ${state.userName(k.authorId)}',
-                                  communityId: k.communityId,
-                                ),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(6),
-                                  child: AppIcon(
-                                    'flag',
-                                    size: 16,
-                                    color: AppColors.inkFaint,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        if (station != null)
+                          AppButton(
+                            label: station.name,
+                            icon: 'charging',
+                            kind: AppButtonKind.soft,
+                            small: true,
+                            onTap: () => pushScreen(
+                              context,
+                              StationDetailScreen(stationId: station.id),
+                            ),
+                          ),
+                        const Spacer(),
+                        Pressable(
+                          label: 'Report this concern',
+                          onTap: () => showReportSheet(
+                            context,
+                            type: 'concern',
+                            id: k.id,
+                            title:
+                                'Concern "${k.title}" by ${state.userName(k.authorId)}',
+                            communityId: k.communityId,
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: AppIcon(
+                              'flag',
+                              size: 16,
+                              color: AppColors.inkFaint,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),

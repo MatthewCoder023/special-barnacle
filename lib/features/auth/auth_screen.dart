@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
+import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
 import '../../data/models.dart';
@@ -68,6 +69,9 @@ class _AuthScreenState extends State<AuthScreen> {
     if (!_email.text.contains('@')) return 'Enter your email address.';
     if (_password.text.length < 8) {
       return 'Enter a password of at least 8 characters.';
+    }
+    if (_registering && !isStrongPassword(_password.text)) {
+      return 'Use both letters and numbers in your password.';
     }
     if (_registering && _name.text.trim().length < 2) return 'Enter your name.';
     return null;
@@ -156,11 +160,8 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Text(_missing!, style: text.bodySmall),
             ),
           AppButton(
-            label: _busy
-                ? 'Please wait'
-                : _registering
-                ? 'Create account'
-                : 'Sign in',
+            label: _registering ? 'Create account' : 'Sign in',
+            busy: _busy,
             expand: true,
             onTap: _ready ? _submit : null,
           ),
@@ -182,10 +183,7 @@ class _AuthScreenState extends State<AuthScreen> {
           future: _providers,
           builder: (context, snapshot) {
             final providers = snapshot.data ?? const <String>{};
-            return AnimatedSize(
-              duration: AppMotion.of(context, AppMotion.standard),
-              curve: AppMotion.move,
-              alignment: Alignment.topCenter,
+            return AppAnimatedSize(
               child: providers.isEmpty
                   ? const SizedBox(width: double.infinity)
                   : Column(
@@ -246,113 +244,121 @@ class _AuthScreenState extends State<AuthScreen> {
           obscureText: true,
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) => _ready ? _submit() : null,
-          decoration: const InputDecoration(hintText: 'At least 8 characters'),
+          decoration: InputDecoration(
+            hintText: _registering
+                ? 'At least 8 characters, letters and numbers'
+                : 'Password',
+          ),
         ),
         const SizedBox(height: 14),
-        AnimatedSize(
-          duration: AppMotion.of(context, AppMotion.standard),
-          curve: AppMotion.move,
-          alignment: Alignment.topCenter,
-          child: !_registering
-              ? const SizedBox(width: double.infinity)
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AppField(
-                      controller: _name,
-                      label: 'Name',
-                      hint: 'Shown on your posts',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                    // Most people are owners, so the choice stays folded
-                    // away until someone needs it.
-                    Pressable(
-                      onTap: () => setState(() => _chooseRole = !_chooseRole),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          children: [
-                            Text('Joining as ', style: text.bodyMedium),
-                            Text(
-                              roleLabel,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              _chooseRole ? 'Done' : 'Change',
-                              style: const TextStyle(
-                                color: AppColors.tealDeep,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
+        AppReveal(
+          expanded: _registering,
+          builder: (context) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppField(
+                controller: _name,
+                label: 'Name',
+                hint: 'Shown on your posts',
+                onChanged: (_) => setState(() {}),
+              ),
+              // Most people are owners, so the choice stays folded
+              // away until someone needs it.
+              Pressable(
+                onTap: () => setState(() => _chooseRole = !_chooseRole),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Text('Joining as ', style: text.bodyMedium),
+                      Text(
+                        roleLabel,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      Semantics(
+                        expanded: _chooseRole,
+                        child: Text(
+                          _chooseRole ? 'Done' : 'Change',
+                          style: const TextStyle(
+                            color: AppColors.tealDeep,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
-                    ),
-                    if (_chooseRole) ...[
-                      const SizedBox(height: 6),
-                      for (final (role, title, detail) in _roles)
-                        Pressable(
-                          onTap: () => setState(() => _role = role),
-                          child: Semantics(
-                            selected: role == _role,
-                            child: Container(
-                              width: double.infinity,
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              decoration: BoxDecoration(
+                    ],
+                  ),
+                ),
+              ),
+              AppReveal(
+                expanded: _chooseRole,
+                builder: (context) => Column(
+                  children: [
+                    const SizedBox(height: 6),
+                    for (final (role, title, detail) in _roles)
+                      Pressable(
+                        onTap: () => setState(() => _role = role),
+                        child: Semantics(
+                          selected: role == _role,
+                          child: AnimatedContainer(
+                            duration: AppMotion.of(context, AppMotion.fast),
+                            curve: AppMotion.move,
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: role == _role
+                                  ? AppColors.cyanSoft
+                                  : AppColors.white.withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
                                 color: role == _role
-                                    ? AppColors.cyanSoft
-                                    : AppColors.white.withValues(alpha: 0.7),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: role == _role
-                                      ? AppColors.cyan
-                                      : AppColors.white,
-                                ),
+                                    ? AppColors.cyan
+                                    : AppColors.white,
                               ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          title,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        title,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
                                         ),
-                                        Text(detail, style: text.bodySmall),
-                                      ],
-                                    ),
+                                      ),
+                                      Text(detail, style: text.bodySmall),
+                                    ],
                                   ),
-                                  if (role == _role)
-                                    const AppIcon(
-                                      'check',
-                                      size: 18,
-                                      color: AppColors.cyanDeep,
-                                    ),
-                                ],
-                              ),
+                                ),
+                                if (role == _role)
+                                  const AppIcon(
+                                    'check',
+                                    size: 18,
+                                    color: AppColors.cyanDeep,
+                                  ),
+                              ],
                             ),
                           ),
                         ),
-                    ],
-                    const SizedBox(height: 6),
-                    Text(
-                      'You can add your city, vehicle and ownership proof later from your profile.',
-                      style: text.bodySmall,
-                    ),
+                      ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'You can add your city, vehicle and ownership proof later from your profile.',
+                style: text.bodySmall,
+              ),
+            ],
+          ),
         ),
       ],
     );

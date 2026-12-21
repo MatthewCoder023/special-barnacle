@@ -104,7 +104,8 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
                         'Open Discover to find a community or tribe to join.',
                   ),
                 for (final (i, c) in joined.indexed)
-                  FadeIn(
+                  FadeIn.list(
+                    key: ValueKey(c.id),
                     index: i,
                     child: CommunityCard(community: c),
                   ),
@@ -128,7 +129,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
                     title: 'No communities of this type',
                   ),
                 for (final (i, c) in discover.indexed)
-                  FadeIn(
+                  FadeIn.list(
                     key: ValueKey(c.id),
                     index: i,
                     child: CommunityCard(community: c),

@@ -86,7 +86,12 @@ class _AppShellState extends State<AppShell> {
     final i = _tabs(role).indexWhere((t) => t.$1.label == label);
     if (i < 0) return;
     if (communityView != null) _communityView.value = communityView;
-    setState(() => _index = i);
+    _select(i);
+  }
+
+  void _select(int index) {
+    if (index == _index) return;
+    setState(() => _index = index);
   }
 
   @override
@@ -119,7 +124,7 @@ class _AppShellState extends State<AppShell> {
     final routeTab = tabs.indexWhere((t) => t.$1.label == _route.label);
     if (routeRequest != null && routeTab >= 0 && _index != routeTab) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _index = routeTab);
+        if (mounted) _select(routeTab);
       });
     }
     final duration = AppMotion.of(context, AppMotion.standard);
@@ -128,17 +133,28 @@ class _AppShellState extends State<AppShell> {
       body: AppBackdrop(
         child: Stack(
           children: [
-            // Every tab stays alive; the active one fades in over the old one.
+            // Keep scroll positions and the live map mounted. Only the
+            // selected tab can take focus, handle taps or start a Hero flight.
             for (var i = 0; i < tabs.length; i++)
               IgnorePointer(
+                key: ValueKey(tabs[i].$1.label),
                 ignoring: i != _index,
                 child: AnimatedOpacity(
                   opacity: i == _index ? 1 : 0,
-                  duration: duration,
+                  duration: i == _index ? duration : AppMotion.exitOf(duration),
                   curve: i == _index ? AppMotion.enter : AppMotion.leave,
                   child: ExcludeSemantics(
                     excluding: i != _index,
-                    child: TickerMode(enabled: i == _index, child: tabs[i].$2),
+                    child: ExcludeFocus(
+                      excluding: i != _index,
+                      child: HeroMode(
+                        enabled: i == _index,
+                        child: TickerMode(
+                          enabled: i == _index,
+                          child: tabs[i].$2,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -148,7 +164,7 @@ class _AppShellState extends State<AppShell> {
       bottomNavigationBar: AppTabBar(
         tabs: [for (final t in tabs) t.$1],
         index: _index,
-        onChanged: (i) => setState(() => _index = i),
+        onChanged: _select,
       ),
     );
   }

@@ -4,10 +4,10 @@ import '../data/models.dart';
 
 /// Distance helpers.
 ///
-/// The proposal takes road distance and travel time from the Google Routes API
-/// through a Supabase Edge Function. Until that is connected, [roadKm] and
-/// [travelMinutes] estimate them from the straight-line distance, and the
-/// screens label the figures as estimates.
+/// [roadKm] and [travelMinutes] estimate road distance and time from the
+/// straight-line distance. They are used for ranking stations, choosing
+/// charging stops and in sample mode; signed-in route options are measured
+/// on real roads by `MapboxRouteService`, and screens label estimates.
 class Geo {
   Geo._();
 
@@ -121,34 +121,9 @@ class RangeCheck {
   final double batteryAfterRoundTrip;
 }
 
-enum TripResult { direct, withStop, notFeasible }
-
-class TripPlan {
-  TripPlan({
-    required this.result,
-    required this.roadKm,
-    required this.rangeKm,
-    this.batteryOnArrival = 0,
-    this.stop,
-    this.kmToStop = 0,
-    this.kmFromStop = 0,
-    this.batteryAtStop = 0,
-    this.batteryAtDestination = 0,
-  });
-
-  final TripResult result;
-  final double roadKm;
-  final double rangeKm;
-  final double batteryOnArrival;
-  final Station? stop;
-  final double kmToStop;
-  final double kmFromStop;
-  final double batteryAtStop;
-  final double batteryAtDestination;
-}
-
-/// Rule-based charging recommendations, range checks and one-stop trip checks,
-/// as specified in the proposal's design architecture. These are plain
+/// Rule-based charging recommendations and range checks, as specified in the
+/// proposal's design architecture. Trips with charging stops are planned by
+/// `RouteService` in `route_planner.dart`. These are plain
 /// functions so they can move into a Supabase Edge Function unchanged.
 class ChargingRules {
   ChargingRules._();
@@ -294,82 +269,6 @@ class ChargingRules {
       passes: range >= road * 2,
       batteryOnArrival: pctAfter(vehicle, batteryPct, road),
       batteryAfterRoundTrip: pctAfter(vehicle, batteryPct, road * 2),
-    );
-  }
-
-  /// Trip check with at most one charging stop.
-  ///
-  /// If the remaining range covers the route, the trip is feasible. Otherwise
-  /// compatible stations within 2 km of the route are ranked with [compare],
-  /// and the first one the vehicle can reach, and from which it can reach the
-  /// destination after charging to [chargeToPct], is suggested.
-  static TripPlan planTrip({
-    required Vehicle vehicle,
-    required double batteryPct,
-    required double lat,
-    required double lng,
-    required Place destination,
-    required List<Station> stations,
-    required DateTime now,
-    double chargeToPct = 80,
-  }) {
-    final road = Geo.roadKm(lat, lng, destination.lat, destination.lng);
-    final range = remainingRangeKm(vehicle, batteryPct);
-    if (range >= road) {
-      return TripPlan(
-        result: TripResult.direct,
-        roadKm: road,
-        rangeKm: range,
-        batteryOnArrival: pctAfter(vehicle, batteryPct, road),
-      );
-    }
-
-    final candidates =
-        stations
-            .where(
-              (s) =>
-                  compatible(vehicle, s) &&
-                  Geo.distanceToSegmentKm(
-                        s.lat,
-                        s.lng,
-                        lat,
-                        lng,
-                        destination.lat,
-                        destination.lng,
-                      ) <=
-                      stopCorridorKm,
-            )
-            .map((s) => evaluate(vehicle, batteryPct, lat, lng, s, now))
-            .toList()
-          ..sort(compare);
-
-    for (final option in candidates) {
-      final s = option.station;
-      final toStop = option.roadKm;
-      final fromStop = Geo.roadKm(
-        s.lat,
-        s.lng,
-        destination.lat,
-        destination.lng,
-      );
-      final rangeAfterCharge = remainingRangeKm(vehicle, chargeToPct);
-      if (range >= toStop && rangeAfterCharge >= fromStop) {
-        return TripPlan(
-          result: TripResult.withStop,
-          roadKm: road,
-          rangeKm: range,
-          stop: s,
-          kmToStop: toStop,
-          kmFromStop: fromStop,
-          batteryAtStop: pctAfter(vehicle, batteryPct, toStop),
-          batteryAtDestination: pctAfter(vehicle, chargeToPct, fromStop),
-        );
-      }
-    }
-    return TripPlan(
-      result: TripResult.notFeasible,
-      roadKm: road,
-      rangeKm: range,
     );
   }
 }

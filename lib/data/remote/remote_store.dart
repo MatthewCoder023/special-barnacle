@@ -99,9 +99,12 @@ abstract class RemoteStore {
   /// Loads every record the signed-in user is allowed to see.
   Future<RemoteSnapshot> load();
 
-  /// Loads only the rows of `stationActivityTables` (status reports and
-  /// check-ins), keyed by table name, to refresh live queues cheaply.
-  Future<Map<String, List<Map<String, dynamic>>>> loadStationActivity();
+  /// Loads only the rows of `stationActivityTables`, keyed by table name, to
+  /// refresh live queues cheaply: status reports filed at or after
+  /// [reportsSince], and every open check-in.
+  Future<Map<String, List<Map<String, dynamic>>>> loadStationActivity({
+    required DateTime reportsSince,
+  });
 
   /// Calls a backend function (a Supabase Edge Function) as the signed-in
   /// user and returns its JSON reply.

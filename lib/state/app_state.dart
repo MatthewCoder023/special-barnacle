@@ -302,14 +302,26 @@ class AppState extends ChangeNotifier {
         : MapboxRouteService(store.callFunction);
   }
 
-  /// Reloads only station status reports and check-ins, so live queues stay
-  /// current without reloading everything. Failures are ignored: the next
-  /// refresh tries again and the full reload still reports errors.
+  /// Reloads check-ins and the status reports filed since the newest one
+  /// already loaded, so live queues stay current without reloading
+  /// everything. Failures are ignored: the next refresh tries again and the
+  /// full reload still reports errors.
   Future<void> refreshStationActivity() async {
     final store = remote;
     if (store == null || store.userId == null || loading) return;
+    DateTime? newest;
+    for (final s in stations) {
+      for (final r in s.reports) {
+        if (newest == null || r.createdAt.isAfter(newest)) newest = r.createdAt;
+      }
+    }
+    // A few minutes of overlap covers clock differences; reports already
+    // loaded are recognised by id and not added twice.
+    final since =
+        newest?.subtract(const Duration(minutes: 5)) ??
+        now.subtract(statusReportWindow);
     try {
-      final rows = await store.loadStationActivity();
+      final rows = await store.loadStationActivity(reportsSince: since);
       applyStationActivity(stations, rows);
       notifyListeners();
     } on RemoteException {
@@ -1299,10 +1311,18 @@ class AppState extends ChangeNotifier {
 
   void reportStatus(Station s, {required bool working, String note = ''}) {
     if (!canParticipate) return;
+    final id = _newId();
     s.reports.add(
-      StatusReport(userId: me.id, working: working, note: note, createdAt: now),
+      StatusReport(
+        id: id,
+        userId: me.id,
+        working: working,
+        note: note,
+        createdAt: now,
+      ),
     );
     final row = {
+      'id': id,
       'station_id': s.id,
       'user_id': me.id,
       'working': working,
@@ -1455,7 +1475,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Verifies an owner. The submitted document is deleted after the decision.
+  /// Verifies an owner, or declines the request. No document is stored:
+  /// upload is not connected yet.
   void decideVerification(AppUser u, {required bool approve}) {
     if (!isAdmin) return;
     u.verification = approve
@@ -1468,9 +1489,7 @@ class AppState extends ChangeNotifier {
         {'id': u.id},
       ),
     );
-    _log(
-      '${approve ? 'Verified' : 'Declined'} owner ${u.name} and deleted the submitted document',
-    );
+    _log('${approve ? 'Verified' : 'Declined'} owner ${u.name}');
     _notify(
       u.id,
       approve ? 'Ownership verified' : 'Verification declined',

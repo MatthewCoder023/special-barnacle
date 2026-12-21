@@ -585,8 +585,12 @@ class StatusReport {
     required this.working,
     required this.createdAt,
     this.note = '',
+    this.id,
   });
 
+  /// Database id; null in sample data. Used to merge refreshed reports
+  /// without duplicates.
+  final String? id;
   final String userId;
   final bool working;
   final DateTime createdAt;

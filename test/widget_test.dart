@@ -2,6 +2,7 @@ import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/seed_data.dart';
 import 'package:evyahe/domain/charging_rules.dart';
 import 'package:evyahe/domain/community_rules.dart';
+import 'package:evyahe/domain/route_planner.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -54,20 +55,23 @@ void main() {
       expect(rec.fallback, isNotNull);
     });
 
-    test('trip beyond range gets one stop within 2 km of the route', () {
-      final plan = ChargingRules.planTrip(
+    test('trip beyond range: the shared planner suggests stops within 2 km of the route', () async {
+      // Trip check and the Route tab both use EstimatedRouteService.
+      const origin = SeedData.userPlace;
+      final dest = SeedData.places[10]; // Batangas City
+      final options = await const EstimatedRouteService().plan(
+        origin: origin,
+        destination: dest,
         vehicle: atto,
         batteryPct: 15,
-        lat: SeedData.userPlace.lat,
-        lng: SeedData.userPlace.lng,
-        destination: SeedData.places[10], // Batangas City
         stations: seed.stations,
         now: now,
       );
-      expect(plan.result, isNot(TripResult.direct));
-      if (plan.result == TripResult.withStop) {
-        expect(plan.kmToStop, lessThanOrEqualTo(plan.rangeKm));
-      }
+      expect(options.first.feasible, isTrue);
+      expect(options.first.stops, isNotEmpty);
+      expect(options.first.stops.length, lessThanOrEqualTo(EstimatedRouteService.maxStops));
+      expect(options.last.label, 'Direct');
+      expect(options.last.feasible, isFalse);
     });
   });
 

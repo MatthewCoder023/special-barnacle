@@ -32,6 +32,33 @@ const remoteTables = [
   'news_articles',
 ];
 
+/// Primary key columns of tables whose key is not `id`. Rows are fetched a
+/// page at a time in key order, so every row arrives exactly once however
+/// large the table grows.
+const tableKeys = {
+  'community_members': ['community_id', 'user_id'],
+  'join_requests': ['community_id', 'user_id'],
+  'helpful_votes': ['target_type', 'target_id', 'user_id'],
+  'votes': ['proposal_id', 'user_id'],
+  'concern_supporters': ['concern_id', 'user_id'],
+  'rsvps': ['event_id', 'user_id'],
+  'check_ins': ['station_id', 'user_id'],
+  'provider_recommendations': ['provider_id', 'tribe_id'],
+};
+
+/// Tables where only the newest rows matter, with the column that orders
+/// them and how many to load.
+const latestRows = {
+  'notifications': (column: 'created_at', count: 200),
+  'audit_log': (column: 'created_at', count: 500),
+  'news_articles': (column: 'published_at', count: 300),
+};
+
+/// Status reports older than this are not loaded. Station condition uses
+/// the last 24 hours; reliability on the leader dashboard and the report
+/// count on a station cover this window.
+const statusReportWindow = Duration(days: 90);
+
 /// Backend functions loaded with the tables. Membership lists, votes and
 /// RSVPs are private, so these return counts and anonymous ballots for what
 /// the user cannot read directly.
@@ -60,13 +87,8 @@ Map<String, List<Row>> _groupBy(List<Row> rows, String key) {
   return out;
 }
 
-/// Builds the app's models from database rows.
-///
-/// [tables] maps each name in [remoteTables] and [remoteFunctions] to its
-/// rows. Child rows
-/// (members, replies, votes, RSVPs, reports and so on) are folded into their
-/// parent models, matching how the screens read them.
 StatusReport _statusReport(Row s) => StatusReport(
+  id: s['id'] as String?,
   userId: s['user_id'] as String,
   working: s['working'] as bool,
   note: s['note'] as String? ?? '',
@@ -82,8 +104,9 @@ CheckIn _checkIn(Row c) => CheckIn(
 /// Tables reloaded on their own to keep station status and queues current.
 const stationActivityTables = ['status_reports', 'check_ins'];
 
-/// Replaces every station's status reports and check-ins with the rows in
-/// [tables], keyed by the names in [stationActivityTables].
+/// Applies a station activity refresh: adds the status reports in [tables]
+/// that are not there yet (reports are never edited, and a refresh loads
+/// only recent ones), and replaces every station's check-ins.
 void applyStationActivity(
   List<Station> stations,
   Map<String, List<Row>> tables,
@@ -94,11 +117,11 @@ void applyStationActivity(
   );
   final checkInsOf = _groupBy(tables['check_ins'] ?? const [], 'station_id');
   for (final st in stations) {
-    st.reports
-      ..clear()
-      ..addAll([
-        for (final r in reportsOf[st.id] ?? const <Row>[]) _statusReport(r),
-      ]);
+    final known = {for (final r in st.reports) ?r.id};
+    st.reports.addAll([
+      for (final r in reportsOf[st.id] ?? const <Row>[])
+        if (!known.contains(r['id'])) _statusReport(r),
+    ]);
     st.checkIns
       ..clear()
       ..addAll([
@@ -107,6 +130,11 @@ void applyStationActivity(
   }
 }
 
+/// Builds the app's models from database rows.
+///
+/// [tables] maps each name in [remoteTables] and [remoteFunctions] to its
+/// rows. Child rows (members, replies, votes, RSVPs, reports and so on) are
+/// folded into their parent models, matching how the screens read them.
 RemoteSnapshot buildSnapshot(Map<String, List<Row>> tables) {
   List<Row> rows(String name) => tables[name] ?? const [];
 

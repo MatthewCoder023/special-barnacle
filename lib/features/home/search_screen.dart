@@ -35,7 +35,9 @@ class _SearchScreenState extends State<SearchScreen> {
     bool hit(String s) => s.toLowerCase().contains(q);
 
     final results =
-        <(String icon, String title, String subtitle, Widget screen)>[
+        <
+          (String icon, String title, String subtitle, Widget screen, String id)
+        >[
           if (q.isNotEmpty) ...[
             for (final c in state.communities.where(
               (c) =>
@@ -47,9 +49,16 @@ class _SearchScreenState extends State<SearchScreen> {
                 c.name,
                 c.isTribe ? 'Tribe' : 'Community',
                 CommunityDetailScreen(communityId: c.id),
+                c.id,
               ),
             for (final e in state.upcomingEvents.where((e) => hit(e.title)))
-              ('events', e.title, 'Event', EventDetailScreen(eventId: e.id)),
+              (
+                'events',
+                e.title,
+                'Event',
+                EventDetailScreen(eventId: e.id),
+                e.id,
+              ),
             for (final s in state.stations.where(
               (s) => hit(s.name) || hit(s.city) || hit(s.operator),
             ))
@@ -58,6 +67,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 s.name,
                 'Charging station · ${s.city}',
                 StationDetailScreen(stationId: s.id),
+                s.id,
               ),
             for (final p in state.directory.where(
               (p) =>
@@ -71,6 +81,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 p.name,
                 '${p.category.label} · ${p.city}',
                 ProviderDetailScreen(providerId: p.id),
+                p.id,
               ),
           ],
         ];
@@ -104,9 +115,10 @@ class _SearchScreenState extends State<SearchScreen> {
             message: 'Check the spelling or try a shorter word.',
           ),
         for (final (i, r) in results.indexed)
-          FadeIn(
-            key: ValueKey('${r.$1}${r.$2}'),
+          FadeIn.list(
+            key: ValueKey((r.$1, r.$5)),
             index: i,
+            stagger: false,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: AppCard(

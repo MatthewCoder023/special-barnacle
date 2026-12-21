@@ -84,7 +84,7 @@ class ProviderHomeScreen extends StatelessWidget {
             message: 'Add your shop or service so EV owners can find it.',
           ),
         for (final (i, p) in listings.indexed)
-          FadeIn(
+          FadeIn.list(
             key: ValueKey(p.id),
             index: i,
             child: Padding(

@@ -110,7 +110,7 @@ class FeaturedArticleCard extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              Hero(
+              AppHero(
                 tag: 'news-${a.id}',
                 child: NewsImage(article: a, radius: 0),
               ),
@@ -260,7 +260,7 @@ class ArticleRow extends StatelessWidget {
                 SizedBox(
                   width: 76,
                   height: 76,
-                  child: Hero(
+                  child: AppHero(
                     tag: 'news-${a.id}',
                     child: NewsImage(article: a),
                   ),
@@ -358,7 +358,7 @@ class ArticleScreen extends StatelessWidget {
         const SizedBox(height: 18),
         AspectRatio(
           aspectRatio: 16 / 9,
-          child: Hero(
+          child: AppHero(
             tag: 'news-${a.id}',
             child: NewsImage(article: a),
           ),

@@ -28,11 +28,19 @@ class BrandBolt extends StatelessWidget {
 /// in Midnight Navy, as in the brand guide. [onDark] switches "yahe" to
 /// white for navy backgrounds.
 class BrandLogo extends StatelessWidget {
-  const BrandLogo({super.key, this.size = 26, this.onDark = false});
+  const BrandLogo({
+    super.key,
+    this.size = 26,
+    this.onDark = false,
+    this.reveal,
+  });
 
   /// Cap height of the type, roughly; the bolt is drawn a little taller.
   final double size;
   final bool onDark;
+
+  /// Only the startup screens opt into the one-time wordmark entrance.
+  final Animation<double>? reveal;
 
   @override
   Widget build(BuildContext context) {
@@ -43,21 +51,39 @@ class BrandLogo extends StatelessWidget {
       height: 1,
       color: onDark ? AppColors.white : AppColors.navy,
     );
+    final wordmark = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: AppColors.brandGradient.createShader,
+          child: Text('EV', style: style),
+        ),
+        Text('yahe', style: style),
+      ],
+    );
+    final progress = reveal;
     return Semantics(
       label: 'EVyahe',
       excludeSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           BrandBolt(height: size * 1.2),
           SizedBox(width: size * 0.06),
-          ShaderMask(
-            blendMode: BlendMode.srcIn,
-            shaderCallback: AppColors.brandGradient.createShader,
-            child: Text('EV', style: style),
-          ),
-          Text('yahe', style: style),
+          if (progress == null)
+            wordmark
+          else
+            FadeTransition(
+              opacity: progress,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0.04, 0),
+                  end: Offset.zero,
+                ).animate(progress),
+                child: wordmark,
+              ),
+            ),
         ],
       ),
     );

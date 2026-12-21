@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:evyahe/core/utils/format.dart';
 import 'package:evyahe/data/remote/remote_store.dart';
 import 'package:evyahe/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -110,5 +111,12 @@ void main() {
       state.setPreferences(showNameOnStations: false);
       expect(state.stationName('u1'), state.me.name);
     });
+  });
+
+  test('new passwords need 8 characters with letters and digits', () {
+    expect(isStrongPassword('volt2026'), isTrue);
+    expect(isStrongPassword('voltvolt'), isFalse);
+    expect(isStrongPassword('20262026'), isFalse);
+    expect(isStrongPassword('volt26'), isFalse);
   });
 }

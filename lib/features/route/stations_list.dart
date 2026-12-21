@@ -65,7 +65,8 @@ class _StationsListState extends State<StationsList> {
               ? Column(
                   children: [
                     for (final (i, s) in allStations.indexed)
-                      FadeIn(
+                      FadeIn.list(
+                        key: ValueKey(s.id),
                         index: i,
                         child: _StationCard(
                           station: s,
@@ -109,7 +110,7 @@ class _StationsListState extends State<StationsList> {
                       ),
                     ],
                     for (final (i, o) in rec.options.indexed)
-                      FadeIn(
+                      FadeIn.list(
                         key: ValueKey(o.station.id),
                         index: i,
                         child: _StationCard(
@@ -231,11 +232,11 @@ class _Fact extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AnimatedSwitcher(
-            duration: AppMotion.of(context, AppMotion.fast),
+          AppValueTransition(
+            value: value,
+            alignment: Alignment.centerLeft,
             child: Text(
               value,
-              key: ValueKey(value),
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 14,

@@ -1151,11 +1151,7 @@ class SeedData {
         'Verified provider "Voltworks EV Service Center"',
         _ago(d: 40),
       ),
-      AuditEntry(
-        'u8',
-        'Verified owner Trish Uy and deleted the submitted document',
-        _ago(d: 14),
-      ),
+      AuditEntry('u8', 'Verified owner Trish Uy', _ago(d: 14)),
       AuditEntry(
         'u8',
         'Updated reference data "Household electricity rate"',

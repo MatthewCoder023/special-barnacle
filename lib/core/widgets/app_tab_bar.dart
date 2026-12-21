@@ -43,8 +43,11 @@ class AppTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final duration = AppMotion.of(context, AppMotion.slow);
+    final duration = AppMotion.of(context, AppMotion.standard);
     final onProminent = tabs[index].prominent;
+    final direction = Directionality.of(context) == TextDirection.rtl
+        ? -1.0
+        : 1.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         24,
@@ -63,23 +66,36 @@ class AppTabBar extends StatelessWidget {
               final slot = constraints.maxWidth / tabs.length;
               return Stack(
                 children: [
-                  AnimatedPositioned(
-                    duration: duration,
-                    curve: AppMotion.move,
-                    left: slot * index + (slot - _disc) / 2,
-                    top: (height - _disc) / 2,
-                    width: _disc,
-                    height: _disc,
-                    child: AnimatedOpacity(
-                      // The prominent button shows its own active state.
-                      opacity: onProminent ? 0 : 1,
-                      duration: AppMotion.of(context, AppMotion.fast),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: AppColors.cyan.withValues(alpha: 0.28),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: AppColors.white.withValues(alpha: 0.85),
+                  // Translate a single slot at paint time. Its width adapts
+                  // to rotation without animating the bar's layout.
+                  PositionedDirectional(
+                    start: 0,
+                    top: 0,
+                    width: slot,
+                    height: height,
+                    child: AnimatedSlide(
+                      offset: Offset(direction * index, 0),
+                      duration: duration,
+                      curve: AppMotion.move,
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: _disc,
+                          child: AnimatedOpacity(
+                            // Home shows its own active state.
+                            opacity: onProminent ? 0 : 1,
+                            duration: duration,
+                            curve: AppMotion.move,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: AppColors.cyan.withValues(alpha: 0.28),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppColors.white.withValues(
+                                    alpha: 0.85,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -168,6 +184,7 @@ class _TabIcon extends StatelessWidget {
               child: AnimatedOpacity(
                 opacity: active ? 1 : 0,
                 duration: duration,
+                curve: AppMotion.move,
                 child: Container(
                   width: 4,
                   height: 4,
@@ -227,7 +244,8 @@ class _ProminentIcon extends StatelessWidget {
               // Active state: the gradient fades in over it.
               AnimatedOpacity(
                 opacity: active ? 1 : 0,
-                duration: AppMotion.of(context, AppMotion.standard),
+                duration: duration,
+                curve: AppMotion.move,
                 child: Container(
                   width: _size,
                   height: _size,

@@ -92,7 +92,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                   title: 'No providers in this category',
                 ),
               for (final (i, p) in list.indexed)
-                FadeIn(
+                FadeIn.list(
                   key: ValueKey(p.id),
                   index: i,
                   child: ProviderCard(provider: p),

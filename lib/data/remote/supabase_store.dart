@@ -146,10 +146,48 @@ class SupabaseStore implements RemoteStore {
       .where((change) => change.event == AuthChangeEvent.signedIn)
       .map((_) {});
 
+  /// Rows per request. Supabase's API returns at most 1,000 rows per
+  /// request by default; this must not be larger than that setting.
+  static const _page = 1000;
+
+  /// Every row of [table] the user may see, fetched a page at a time in key
+  /// order so nothing is cut off at the API's row limit. Tables in
+  /// [latestRows] load only their newest rows, and status reports only
+  /// those filed since [reportsSince].
+  Future<List<Map<String, dynamic>>> _rows(
+    String table, {
+    DateTime? reportsSince,
+  }) async {
+    final latest = latestRows[table];
+    if (latest != null) {
+      return _client
+          .from(table)
+          .select()
+          .order(latest.column, ascending: false)
+          .limit(latest.count);
+    }
+    final keys = tableKeys[table] ?? const ['id'];
+    final out = <Map<String, dynamic>>[];
+    for (var from = 0; ; from += _page) {
+      var query = _client.from(table).select();
+      if (table == 'status_reports' && reportsSince != null) {
+        query = query.gte('created_at', reportsSince.toUtc().toIso8601String());
+      }
+      var ordered = query.order(keys.first, ascending: true);
+      for (final key in keys.skip(1)) {
+        ordered = ordered.order(key, ascending: true);
+      }
+      final rows = await ordered.range(from, from + _page - 1);
+      out.addAll(rows);
+      if (rows.length < _page) return out;
+    }
+  }
+
   @override
   Future<RemoteSnapshot> load() => _guard(() async {
+    final since = DateTime.now().subtract(statusReportWindow);
     final results = await Future.wait([
-      for (final table in remoteTables) _client.from(table).select(),
+      for (final table in remoteTables) _rows(table, reportsSince: since),
     ]);
     final counts = await Future.wait([
       for (final fn in remoteFunctions)
@@ -170,17 +208,18 @@ class SupabaseStore implements RemoteStore {
   });
 
   @override
-  Future<Map<String, List<Map<String, dynamic>>>> loadStationActivity() =>
-      _guard(() async {
-        final results = await Future.wait([
-          for (final table in stationActivityTables)
-            _client.from(table).select(),
-        ]);
-        return {
-          for (var i = 0; i < stationActivityTables.length; i++)
-            stationActivityTables[i]: results[i],
-        };
-      });
+  Future<Map<String, List<Map<String, dynamic>>>> loadStationActivity({
+    required DateTime reportsSince,
+  }) => _guard(() async {
+    final results = await Future.wait([
+      for (final table in stationActivityTables)
+        _rows(table, reportsSince: reportsSince),
+    ]);
+    return {
+      for (var i = 0; i < stationActivityTables.length; i++)
+        stationActivityTables[i]: results[i],
+    };
+  });
 
   @override
   Future<Map<String, dynamic>> callFunction(

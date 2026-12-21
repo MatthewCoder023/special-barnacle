@@ -57,12 +57,7 @@ class ProfileScreen extends StatelessWidget {
                           color: AppColors.white,
                           shape: BoxShape.circle,
                         ),
-                        child: Avatar(
-                          me.initials,
-                          size: 70,
-                          imageUrl: me.avatarUrl,
-                          imageBytes: me.avatarBytes,
-                        ),
+                        child: ProfileAvatar(user: me, size: 70),
                       ),
                       Positioned(
                         right: -2,
@@ -123,10 +118,7 @@ class ProfileScreen extends StatelessWidget {
             ],
           ),
         ),
-        AnimatedSize(
-          duration: AppMotion.of(context, AppMotion.standard),
-          curve: AppMotion.move,
-          alignment: Alignment.topCenter,
+        AppAnimatedSize(
           child: steps.isEmpty
               ? const SizedBox(width: double.infinity)
               : Padding(

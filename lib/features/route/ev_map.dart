@@ -136,6 +136,16 @@ class _SchematicMapState extends State<_SchematicMap>
   double _fromPpk = 26, _toPpk = 26;
   Offset _fromPan = Offset.zero, _toPan = Offset.zero;
   Size _size = Size.zero;
+  bool _gesturing = false;
+  bool _reduced = false;
+
+  // Panning and simulated driving change positions, but the pin widgets
+  // and their tap handlers stay the same until the marker list changes.
+  late List<_Pin> _pins = _buildPins();
+
+  List<_Pin> _buildPins() => [
+    for (final m in widget.config.markers) _Pin(marker: m),
+  ];
 
   @override
   void initState() {
@@ -147,6 +157,28 @@ class _SchematicMapState extends State<_SchematicMap>
         _pan = Offset.lerp(_fromPan, _toPan, t)!;
       });
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduced(context);
+    if (_reduced && _fly.isAnimating) _fly.value = 1;
+  }
+
+  @override
+  void didUpdateWidget(_SchematicMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.config.markers != oldWidget.config.markers) {
+      _pins = _buildPins();
+    }
+    final delta = widget.config.bottomInset - oldWidget.config.bottomInset;
+    if (delta == 0 || _reduced) return;
+    // Changing the visible map area moves its center. Start at the previous
+    // screen position so fitting the route doesn't begin with a jump.
+    final targetPan = _fly.isAnimating ? _toPan : _pan;
+    _pan += Offset(0, delta * _centerFraction);
+    if (!_gesturing) _flyTo(_fly.isAnimating ? _toPpk : _ppk, targetPan);
   }
 
   @override
@@ -164,9 +196,10 @@ class _SchematicMapState extends State<_SchematicMap>
     -(p.lat - widget.config.origin.lat) * _ky,
   );
 
+  static const _centerFraction = 0.52;
   Offset get _center => Offset(
     _size.width / 2,
-    (_size.height - widget.config.bottomInset) * 0.52,
+    (_size.height - widget.config.bottomInset) * _centerFraction,
   );
 
   Offset _screen(Place p) => _center + _pan + _world(p) * _ppk;
@@ -194,11 +227,13 @@ class _SchematicMapState extends State<_SchematicMap>
   void recenter() => _flyTo(26, Offset.zero);
 
   void _flyTo(double ppk, Offset pan) {
+    if (_gesturing) return;
+    _fly.stop();
     _fromPpk = _ppk;
     _fromPan = _pan;
     _toPpk = ppk;
     _toPan = pan;
-    if (AppMotion.reduced(context)) {
+    if (_reduced) {
       setState(() {
         _ppk = ppk;
         _pan = pan;
@@ -245,9 +280,11 @@ class _SchematicMapState extends State<_SchematicMap>
 
         return GestureDetector(
           onScaleStart: (_) {
+            _gesturing = true;
             _fly.stop();
             _ppkAtStart = _ppk;
           },
+          onScaleEnd: (_) => _gesturing = false,
           // The map tracks the fingers directly, with no smoothing lag.
           onScaleUpdate: (d) => setState(() {
             final next = (_ppkAtStart * d.scale).clamp(1.5, 300.0).toDouble();
@@ -271,11 +308,11 @@ class _SchematicMapState extends State<_SchematicMap>
                   ),
                 ),
               ),
-              for (final m in widget.config.markers)
+              for (final pin in _pins)
                 _positioned(
-                  _screen(m.place),
-                  m.kind == MarkerKind.station ? 34 : 44,
-                  _Pin(marker: m),
+                  _screen(pin.marker.place),
+                  pin.marker.kind == MarkerKind.station ? 34 : 44,
+                  pin,
                 ),
               _positioned(here, 46, const _DriverMarker()),
             ],

@@ -73,3 +73,11 @@ String minutes(double value) {
 
 String plural(int n, String one, [String? many]) =>
     '$n ${n == 1 ? one : (many ?? '${one}s')}';
+
+/// Password rule for new passwords: at least 8 characters with at least one
+/// letter and one digit. It matches the "letters and digits" password
+/// requirement set in Supabase Auth, which enforces it on the server.
+bool isStrongPassword(String p) =>
+    p.length >= 8 &&
+    RegExp(r'[A-Za-z]').hasMatch(p) &&
+    RegExp(r'\d').hasMatch(p);

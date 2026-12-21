@@ -108,7 +108,12 @@ class EventDetailScreen extends StatelessWidget {
             },
           ),
       ],
-      bottom: bottom,
+      bottom: bottom == null
+          ? null
+          : AppValueTransition(
+              value: (mine != null, mine == null && full),
+              child: bottom,
+            ),
       children: [
         Wrap(
           spacing: 6,
@@ -132,10 +137,13 @@ class EventDetailScreen extends StatelessWidget {
             children: [
               InfoRow('events', fmtDateTime(e.start), color: AppColors.ink),
               InfoRow('pin', e.venue.name, color: AppColors.ink),
-              InfoRow(
-                'community',
-                '${e.attendeeCount} of ${e.capacity} places taken',
-                color: AppColors.ink,
+              AppValueTransition(
+                value: (e.attendeeCount, e.capacity),
+                child: InfoRow(
+                  'community',
+                  '${e.attendeeCount} of ${e.capacity} places taken',
+                  color: AppColors.ink,
+                ),
               ),
             ],
           ),
@@ -231,7 +239,7 @@ class EventDetailScreen extends StatelessWidget {
           if (route != null && e.rsvps.isNotEmpty)
             _RouteSummary(event: e, route: route),
           for (final (i, r) in e.rsvps.indexed)
-            FadeIn(
+            FadeIn.list(
               key: ValueKey(r.userId),
               index: i,
               child: route != null

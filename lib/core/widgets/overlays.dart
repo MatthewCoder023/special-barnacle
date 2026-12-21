@@ -40,11 +40,12 @@ Future<T?> showAppMenu<T>(BuildContext context, List<AppMenuItem<T>> items) {
   final box = context.findRenderObject() as RenderBox;
   final origin = box.localToGlobal(Offset.zero);
   final rect = origin & box.size;
-  return Navigator.of(context).push<T>(_MenuRoute<T>(rect, items));
+  final duration = AppMotion.of(context, AppMotion.menu);
+  return Navigator.of(context).push<T>(_MenuRoute<T>(rect, items, duration));
 }
 
 class _MenuRoute<T> extends PopupRoute<T> {
-  _MenuRoute(this.anchor, this.items);
+  _MenuRoute(this.anchor, this.items, this.transitionDuration);
 
   final Rect anchor;
   final List<AppMenuItem<T>> items;
@@ -59,10 +60,11 @@ class _MenuRoute<T> extends PopupRoute<T> {
   String? get barrierLabel => 'Close menu';
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 180);
+  final Duration transitionDuration;
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 144);
+  Duration get reverseTransitionDuration =>
+      AppMotion.exitOf(transitionDuration);
 
   @override
   Widget buildPage(
@@ -75,14 +77,7 @@ class _MenuRoute<T> extends PopupRoute<T> {
     final right = (screen.width - anchor.right)
         .clamp(12.0, screen.width)
         .toDouble();
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: AppMotion.enter,
-      reverseCurve: AppMotion.leave,
-    );
-    final reduced = AppMotion.reduced(context);
-
-    Widget menu = Glass(
+    final menu = Glass(
       radius: 20,
       opacity: 0.78,
       child: Material(
@@ -99,13 +94,9 @@ class _MenuRoute<T> extends PopupRoute<T> {
                   _MenuRow<T>(
                     item: items[i],
                     animation: animation,
-                    start: reduced
-                        ? 0
-                        : (i *
-                                  AppMotion.stagger.inMilliseconds /
-                                  transitionDuration.inMilliseconds)
-                              .clamp(0.0, 0.6)
-                              .toDouble(),
+                    start:
+                        AppMotion.staggerFor(i).inMilliseconds /
+                        AppMotion.menu.inMilliseconds,
                   ),
               ],
             ),
@@ -114,24 +105,17 @@ class _MenuRoute<T> extends PopupRoute<T> {
       ),
     );
 
-    menu = FadeTransition(
-      opacity: curved,
-      child: reduced
-          ? menu
-          : ScaleTransition(
-              scale: Tween(begin: 0.95, end: 1.0).animate(curved),
-              alignment: openUp ? Alignment.bottomRight : Alignment.topRight,
-              child: menu,
-            ),
-    );
-
     return Stack(
       children: [
         Positioned(
           right: right,
           top: openUp ? null : anchor.bottom + 6,
           bottom: openUp ? screen.height - anchor.top + 6 : null,
-          child: menu,
+          child: _OverlayTransition(
+            animation: animation,
+            origin: openUp ? Alignment.bottomRight : Alignment.topRight,
+            child: menu,
+          ),
         ),
       ],
     );
@@ -152,10 +136,9 @@ class _MenuRow<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = item.danger ? AppColors.danger : AppColors.ink;
-    return FadeTransition(
-      opacity: CurvedAnimation(
-        parent: animation,
-        curve: Interval(start, 1, curve: AppMotion.enter),
+    return AppFade(
+      opacity: animation.drive(
+        CurveTween(curve: Interval(start, 1, curve: AppMotion.enter)),
       ),
       child: InkWell(
         onTap: () => Navigator.of(context).pop(item.value),
@@ -208,8 +191,50 @@ class MenuButton<T> extends StatelessWidget {
         label: label,
         onTap: () async {
           final value = await showAppMenu<T>(anchor, items);
-          if (value != null) onSelected(value);
+          if (value != null && anchor.mounted) onSelected(value);
         },
+      ),
+    );
+  }
+}
+
+/// Keep a single curve for the route so reversing mid-entrance stays continuous.
+class _OverlayTransition extends StatefulWidget {
+  const _OverlayTransition({
+    required this.animation,
+    required this.origin,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Alignment origin;
+  final Widget child;
+
+  @override
+  State<_OverlayTransition> createState() => _OverlayTransitionState();
+}
+
+class _OverlayTransitionState extends State<_OverlayTransition> {
+  late final _curve = CurvedAnimation(
+    parent: widget.animation,
+    curve: AppMotion.enter,
+    reverseCurve: AppMotion.leave,
+  );
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppFade(
+      opacity: _curve,
+      child: ScaleTransition(
+        scale: Tween(begin: AppMotion.overlayScale, end: 1.0).animate(_curve),
+        alignment: widget.origin,
+        child: widget.child,
       ),
     );
   }
@@ -224,13 +249,12 @@ Future<T?> showAppDialog<T>(
   required List<Widget> Function(BuildContext dialogContext) actions,
 }) {
   final origin = triggerAlignment(context);
-  final reduced = AppMotion.reduced(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close dialog',
     barrierColor: AppColors.ink.withValues(alpha: 0.35),
-    transitionDuration: AppMotion.standard,
+    transitionDuration: AppMotion.of(context, AppMotion.standard),
     pageBuilder: (dialogContext, _, _) => Center(
       child: Padding(
         padding: const EdgeInsets.all(28),
@@ -271,20 +295,8 @@ Future<T?> showAppDialog<T>(
         ),
       ),
     ),
-    transitionBuilder: (_, animation, _, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: AppMotion.enter,
-        reverseCurve: AppMotion.leave,
-      );
-      final fade = FadeTransition(opacity: curved, child: child);
-      if (reduced) return fade;
-      return ScaleTransition(
-        scale: Tween(begin: 0.95, end: 1.0).animate(curved),
-        alignment: origin,
-        child: fade,
-      );
-    },
+    transitionBuilder: (_, animation, _, child) =>
+        _OverlayTransition(animation: animation, origin: origin, child: child),
   );
 }
 
@@ -326,6 +338,7 @@ Future<T?> showAppSheet<T>(
 }) {
   return showModalBottomSheet<T>(
     context: context,
+    sheetAnimationStyle: AppMotion.overlayStyle(context),
     isScrollControlled: true,
     // Keeps the sheet below the status bar when the keyboard pushes it up.
     useSafeArea: true,
@@ -460,26 +473,30 @@ Future<T?> pickOption<T>(
 void showToast(BuildContext context, String message, {bool success = true}) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 3),
-        margin: const EdgeInsets.fromLTRB(20, 0, 20, 96),
-        content: Row(
-          children: [
-            if (success)
-              const _Pulse(
-                child: AppIcon('check', size: 18, color: AppColors.cyan),
-              )
-            else
-              const AppIcon('info', size: 18, color: AppColors.cyan),
-            const SizedBox(width: 10),
-            Expanded(child: Text(message)),
-          ],
-        ),
+  if (AppMotion.reduced(context)) {
+    messenger.removeCurrentSnackBar();
+  } else {
+    messenger.hideCurrentSnackBar();
+  }
+  messenger.showSnackBar(
+    SnackBar(
+      duration: const Duration(seconds: 3),
+      margin: const EdgeInsets.fromLTRB(20, 0, 20, 96),
+      content: Row(
+        children: [
+          if (success)
+            const _Pulse(
+              child: AppIcon('check', size: 18, color: AppColors.cyan),
+            )
+          else
+            const AppIcon('info', size: 18, color: AppColors.cyan),
+          const SizedBox(width: 10),
+          Expanded(child: Text(message)),
+        ],
       ),
-    );
+    ),
+    snackBarAnimationStyle: AppMotion.overlayStyle(context),
+  );
 }
 
 class _Pulse extends StatelessWidget {
@@ -492,7 +509,7 @@ class _Pulse extends StatelessWidget {
     if (AppMotion.reduced(context)) return child;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 320),
+      duration: AppMotion.successPulse,
       curve: AppMotion.move,
       builder: (_, t, child) {
         // Rises to 1.2 at the midpoint and settles back to 1 with no overshoot.
@@ -510,12 +527,16 @@ class DetailScaffold extends StatelessWidget {
     super.key,
     required this.title,
     required this.children,
+    this.rows,
     this.actions = const [],
     this.bottom,
   });
 
   final String title;
   final List<Widget> children;
+
+  /// Optional lazy rows following the fixed set of introductory children.
+  final SliverChildDelegate? rows;
   final List<Widget> actions;
 
   /// Pinned bar at the bottom, for the screen's main action.
@@ -524,6 +545,8 @@ class DetailScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    // Leave room so the last item clears the glass bar.
+    final padding = EdgeInsets.fromLTRB(20, 6, 20, bottom == null ? 40 : 150);
     return Scaffold(
       body: AppBackdrop(
         child: SafeArea(
@@ -559,16 +582,13 @@ class DetailScaffold extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: ListView(
-                      // Leaves room so the last item clears the glass bar.
-                      padding: EdgeInsets.fromLTRB(
-                        20,
-                        6,
-                        20,
-                        bottom == null ? 40 : 150,
-                      ),
-                      children: children,
-                    ),
+                    child: rows == null
+                        ? ListView(padding: padding, children: children)
+                        : AppSectionList(
+                            padding: padding,
+                            header: children,
+                            rows: rows!,
+                          ),
                   ),
                 ],
               ),

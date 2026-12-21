@@ -17,7 +17,9 @@ import 'welcome_screen.dart';
 /// First-run onboarding: three slides, each with something to try, then
 /// straight into sign-up. The slides use illustrative sample content.
 class WelcomeScreen extends StatefulWidget {
-  const WelcomeScreen({super.key});
+  const WelcomeScreen({super.key, this.logoReveal});
+
+  final Animation<double>? logoReveal;
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
@@ -67,18 +69,24 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 padding: const EdgeInsets.fromLTRB(24, 14, 16, 0),
                 child: Row(
                   children: [
-                    const BrandLogo(size: 21),
+                    BrandLogo(size: 21, reveal: widget.logoReveal),
                     const Spacer(),
-                    AnimatedOpacity(
-                      opacity: last ? 0 : 1,
-                      duration: AppMotion.of(context, AppMotion.fast),
-                      child: IgnorePointer(
-                        ignoring: last,
-                        child: AppButton(
-                          label: 'Skip',
-                          kind: AppButtonKind.ghost,
-                          small: true,
-                          onTap: _continue,
+                    ExcludeFocus(
+                      excluding: last,
+                      child: ExcludeSemantics(
+                        excluding: last,
+                        child: AnimatedOpacity(
+                          opacity: last ? 0 : 1,
+                          duration: AppMotion.of(context, AppMotion.fast),
+                          child: IgnorePointer(
+                            ignoring: last,
+                            child: AppButton(
+                              label: 'Skip',
+                              kind: AppButtonKind.ghost,
+                              small: true,
+                              onTap: _continue,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -117,23 +125,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   ],
                 ),
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var i = 0; i < _count; i++)
-                    AnimatedContainer(
-                      duration: AppMotion.of(context, AppMotion.standard),
-                      curve: AppMotion.move,
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: i == _page ? 24 : 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: i == _page ? AppColors.teal : AppColors.cyan,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                ],
-              ),
+              _PageIndicator(controller: _pages, page: _page, count: _count),
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
                 child: Column(
@@ -162,6 +154,53 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       ),
     );
   }
+}
+
+/// Use the same scroll position as the slides, including during a reversal.
+/// The two neighboring dots share the extra width of the active pill.
+class _PageIndicator extends StatelessWidget {
+  const _PageIndicator({
+    required this.controller,
+    required this.page,
+    required this.count,
+  });
+
+  final PageController controller;
+  final int page;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    if (AppMotion.reduced(context)) return _dots(page.toDouble());
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (_, _) {
+        final position =
+            controller.hasClients && controller.position.haveDimensions
+            ? controller.page ?? page.toDouble()
+            : page.toDouble();
+        return _dots(position.clamp(0.0, count - 1.0));
+      },
+    );
+  }
+
+  Widget _dots(double position) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      for (var i = 0; i < count; i++)
+        _dot(1 - (position - i).abs().clamp(0.0, 1.0)),
+    ],
+  );
+
+  Widget _dot(double weight) => Container(
+    margin: const EdgeInsets.symmetric(horizontal: 3),
+    width: 8 + 16 * weight,
+    height: 8,
+    decoration: BoxDecoration(
+      color: Color.lerp(AppColors.cyan, AppColors.teal, weight),
+      borderRadius: BorderRadius.circular(4),
+    ),
+  );
 }
 
 class _Slide extends StatelessWidget {
@@ -305,15 +344,11 @@ class _CommunityDemoState extends State<_CommunityDemo> {
                             'Metro EV Owners Circle',
                             style: text.titleMedium,
                           ),
-                          AnimatedSwitcher(
-                            duration: AppMotion.of(context, AppMotion.standard),
-                            layoutBuilder: (current, previous) => Stack(
-                              alignment: Alignment.centerLeft,
-                              children: [...previous, ?current],
-                            ),
+                          AppValueTransition(
+                            value: _joined,
+                            alignment: Alignment.centerLeft,
                             child: Text(
                               '${_joined ? 129 : 128} members · 3 tribes',
-                              key: ValueKey(_joined),
                               style: text.bodySmall,
                             ),
                           ),
@@ -409,20 +444,16 @@ class _EventDemoState extends State<_EventDemo> {
               via: 'Sta. Rosa',
             ),
             const SizedBox(height: 14),
-            AnimatedSize(
-              duration: AppMotion.of(context, AppMotion.standard),
-              curve: AppMotion.move,
-              alignment: Alignment.topCenter,
-              child: _going
-                  ? const Padding(
-                      padding: EdgeInsets.only(bottom: 12),
-                      child: NoticeBox(
-                        'Route check: your vehicle can make the trip, with about 74% left on arrival.',
-                        tone: Tone.success,
-                        icon: 'check',
-                      ),
-                    )
-                  : const SizedBox(width: double.infinity),
+            AppReveal(
+              expanded: _going,
+              builder: (_) => const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: NoticeBox(
+                  'Route check: your vehicle can make the trip, with about 74% left on arrival.',
+                  tone: Tone.success,
+                  icon: 'check',
+                ),
+              ),
             ),
             AppButton(
               label: _going ? 'You are going' : 'RSVP',
@@ -527,11 +558,12 @@ class _RangeDemoState extends State<_RangeDemo> {
                             ),
                           ),
                         ),
-                        AnimatedSwitcher(
-                          duration: AppMotion.of(context, AppMotion.fast),
+                        AppValueTransition(
+                          value: check.passes,
+                          duration: AppMotion.fast,
+                          alignment: Alignment.centerRight,
                           child: Tag(
                             check.passes ? 'In range' : 'Needs a charge',
-                            key: ValueKey(check.passes),
                             tone: check.passes ? Tone.success : Tone.danger,
                             icon: check.passes ? 'check' : 'charging',
                           ),

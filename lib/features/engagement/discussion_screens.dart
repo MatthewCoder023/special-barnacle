@@ -201,7 +201,7 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
                 : 'Members of this group can reply.',
           ),
         for (final (i, r) in replies.indexed)
-          FadeIn(
+          FadeIn.list(
             key: ValueKey(r.id),
             index: i,
             child: Padding(

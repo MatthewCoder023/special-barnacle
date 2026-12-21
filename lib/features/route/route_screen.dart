@@ -42,6 +42,8 @@ class RouteScreen extends StatefulWidget {
   State<RouteScreen> createState() => _RouteScreenState();
 }
 
+enum _CameraMove { fit, recenter }
+
 class _RouteScreenState extends State<RouteScreen>
     with SingleTickerProviderStateMixin {
   final _map = GlobalKey<EvMapViewState>();
@@ -57,24 +59,43 @@ class _RouteScreenState extends State<RouteScreen>
   /// Identifies the inputs of the plan in flight, so a slower earlier
   /// request cannot overwrite a newer one.
   String? _planKey;
+  int _planRevision = 0;
   final _recent = <Place>[];
 
   /// Measured height of the bottom panel, so the map can frame the route in
   /// the space above it.
   final _panelKey = GlobalKey();
   double _panelHeight = 260;
+  Size? _viewport;
+  _CameraMove? _pendingCamera;
 
   void _measurePanel() {
+    if (!mounted) return;
     final height = _panelKey.currentContext?.size?.height;
-    if (!mounted || height == null || (height - _panelHeight).abs() < 6) return;
-    setState(() => _panelHeight = height);
-    if (!_navigating) _fit();
+    if (height == null) return;
+    if ((height - _panelHeight).abs() > 0.5) {
+      // The map receives its new inset on the next build. Fit only then.
+      setState(() => _panelHeight = height);
+      return;
+    }
+    final move = _pendingCamera;
+    _pendingCamera = null;
+    final options = _options;
+    if (move == _CameraMove.recenter) {
+      _map.currentState?.recenter();
+    } else if (move == _CameraMove.fit &&
+        options != null &&
+        _selected < options.length) {
+      _map.currentState?.fitTo(options[_selected].points);
+    }
   }
 
   /// Drives the simulated movement along the route.
   late final AnimationController _drive = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 26),
+    // Reduced motion pauses the simulation rather than speeding up the trip.
+    animationBehavior: AnimationBehavior.preserve,
   );
 
   /// Refreshes station status and queues while this tab is on screen.
@@ -98,6 +119,12 @@ class _RouteScreenState extends State<RouteScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final viewport = MediaQuery.sizeOf(context);
+    if (_viewport != viewport && _options != null) {
+      _pendingCamera ??= _CameraMove.fit;
+    }
+    _viewport = viewport;
+    _syncSimulation();
     // The shell builds every tab at launch but switches tickers on only for
     // the visible one, so ask for location the first time Route is opened,
     // not when the app starts.
@@ -123,6 +150,19 @@ class _RouteScreenState extends State<RouteScreen>
       state.locationIsLive &&
       _origin == null;
 
+  void _syncSimulation() {
+    final reduced = AppMotion.reduced(context);
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (!_navigating) return;
+    if (reduced ||
+        !visible ||
+        _followsDevice(context.read<AppState>(), _options![_selected])) {
+      _drive.stop();
+    } else if (!_drive.isAnimating && !_drive.isCompleted) {
+      _drive.forward();
+    }
+  }
+
   /// Starting point chosen by the user; null means their current location.
   Place? _origin;
 
@@ -138,8 +178,10 @@ class _RouteScreenState extends State<RouteScreen>
   Future<void> _plan(Place destination) async {
     final state = context.read<AppState>();
     final key = _keyFor(state, destination);
+    final revision = ++_planRevision;
     _drive.stop();
     setState(() {
+      _pendingCamera = null;
       _destination = destination;
       _options = null;
       _selected = 0;
@@ -159,16 +201,10 @@ class _RouteScreenState extends State<RouteScreen>
       chargeToPct: state.me.chargeToPct.toDouble(),
       reservePct: state.me.reservePct.toDouble(),
     );
-    if (!mounted || _planKey != key) return;
-    setState(() => _options = options);
-    _fit();
-  }
-
-  void _fit() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final options = _options;
-      if (!mounted || options == null || options.isEmpty) return;
-      _map.currentState?.fitTo(options[_selected].points);
+    if (!mounted || revision != _planRevision || _planKey != key) return;
+    setState(() {
+      _options = options;
+      _pendingCamera = _CameraMove.fit;
     });
   }
 
@@ -180,30 +216,28 @@ class _RouteScreenState extends State<RouteScreen>
       _options = null;
       _navigating = false;
       _planKey = null;
+      _pendingCamera = _CameraMove.recenter;
     });
-    _map.currentState?.recenter();
   }
 
   void _start() {
-    final state = context.read<AppState>();
     final options = _options;
-    final option = options == null || _selected >= options.length
-        ? null
-        : options[_selected];
+    if (options == null || _selected >= options.length) return;
+    _drive.reset();
     setState(() {
       _navigating = true;
       _liveProgress = 0;
+      _pendingCamera = _CameraMove.fit;
     });
-    _fit();
-    // With reduced motion the view stays still instead of animating.
-    if (!_followsDevice(state, option) && !AppMotion.reduced(context)) {
-      _drive.forward(from: 0);
-    }
+    _syncSimulation();
   }
 
   void _end() {
     _drive.stop();
-    setState(() => _navigating = false);
+    setState(() {
+      _navigating = false;
+      _pendingCamera = _CameraMove.fit;
+    });
   }
 
   Future<void> _search() async {
@@ -370,260 +404,271 @@ class _RouteScreenState extends State<RouteScreen>
         ),
     ];
 
-    // The panel changes height between states and animates while it does,
-    // so measure it now and again once the animation has settled.
+    // Measure the target column inside AnimatedSize, not an intermediate
+    // animation frame. A new selection replaces any pending camera move.
     WidgetsBinding.instance.addPostFrameCallback((_) => _measurePanel());
-    Future.delayed(const Duration(milliseconds: 320), _measurePanel);
-    final panelHeight = _panelHeight;
-
-    return AnimatedBuilder(
+    final live = _navigating && _followsDevice(state, option);
+    if (live) {
+      _liveProgress = math.max(
+        _liveProgress,
+        option!.progressOf(state.location),
+      );
+    }
+    final routes = [
+      if (options != null)
+        for (final o in options) o.points,
+    ];
+    // Only the map and the two navigation readouts need simulation ticks.
+    Widget tracking(Widget Function(double) builder) => AnimatedBuilder(
       animation: _drive,
-      builder: (context, _) {
-        final live = _navigating && _followsDevice(state, option);
-        if (live) {
-          _liveProgress = math.max(
-            _liveProgress,
-            option!.progressOf(state.location),
-          );
-        }
-        final t = !_navigating
-            ? null
-            : live
-            ? _liveProgress
-            : _drive.value;
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: EvMapView(
+      builder: (_, _) => builder(live ? _liveProgress : _drive.value),
+    );
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Listener(
+            onPointerDown: (_) => _pendingCamera = null,
+            child: tracking(
+              (t) => EvMapView(
                 key: _map,
                 origin: state.location,
                 markers: markers,
-                routes: [
-                  if (options != null)
-                    for (final o in options) o.points,
-                ],
+                routes: routes,
                 selectedRoute: _selected,
-                progress: t,
-                bottomInset: panelHeight + pad.bottom,
+                progress: _navigating ? t : null,
+                bottomInset: _panelHeight + pad.bottom,
               ),
             ),
+          ),
+        ),
 
-            // ── Top: floating controls, or the navigation banner
-            Positioned(
-              top: pad.top + 10,
-              left: 14,
-              right: 14,
-              child: _navigating && option != null
-                  ? _NavBanner(
+        // ── Top: floating controls, or the navigation banner
+        Positioned(
+          top: pad.top + 10,
+          left: 14,
+          right: 14,
+          child: AppValueTransition(
+            value: _navigating,
+            alignment: Alignment.topCenter,
+            child: _navigating && option != null
+                ? tracking(
+                    (t) => _NavBanner(
                       option: option,
                       destination: destination!,
-                      t: t!,
+                      t: t,
                       simulated: !live,
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Column(
-                          children: [
+                    ),
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Column(
+                        children: [
+                          Builder(
+                            builder: (anchor) => IconSquare(
+                              icon: 'sliders',
+                              label: 'Map options',
+                              onTap: () => _openMenu(anchor),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          IconSquare(
+                            icon: 'pin',
+                            label: 'Back to my position',
+                            onTap: () {
+                              _pendingCamera = null;
+                              _map.currentState?.recenter();
+                            },
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (vehicle != null)
+                            _BatteryChip(
+                              pct: state.batteryPct,
+                              onTap: () => showAppSheet<void>(
+                                context,
+                                title: 'Battery level',
+                                builder: (_) => const _BatterySheet(),
+                              ),
+                            ),
+                          const SizedBox(height: 10),
+                          if (state.canParticipate)
                             Builder(
-                              builder: (anchor) => IconSquare(
-                                icon: 'sliders',
-                                label: 'Map options',
-                                onTap: () => _openMenu(anchor),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            IconSquare(
-                              icon: 'pin',
-                              label: 'Back to my position',
-                              onTap: () => _map.currentState?.recenter(),
-                            ),
-                          ],
-                        ),
-                        const Spacer(),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            if (vehicle != null)
-                              _BatteryChip(
-                                pct: state.batteryPct,
-                                onTap: () => showAppSheet<void>(
-                                  context,
-                                  title: 'Battery level',
-                                  builder: (_) => const _BatterySheet(),
-                                ),
-                              ),
-                            const SizedBox(height: 10),
-                            if (state.canParticipate)
-                              Builder(
-                                builder: (anchor) => Pressable(
-                                  onTap: () => _report(anchor),
-                                  label: 'Report a station\'s status',
-                                  child: const Glass(
-                                    radius: 18,
-                                    blur: 14,
-                                    tint: AppColors.teal,
-                                    opacity: 0.82,
-                                    child: SizedBox(
-                                      width: 50,
-                                      height: 50,
-                                      child: Center(
-                                        child: AppIcon(
-                                          'alert',
-                                          size: 22,
-                                          color: AppColors.navy,
-                                        ),
+                              builder: (anchor) => Pressable(
+                                onTap: () => _report(anchor),
+                                label: 'Report a station\'s status',
+                                child: const Glass(
+                                  radius: 18,
+                                  blur: 14,
+                                  tint: AppColors.teal,
+                                  opacity: 0.82,
+                                  child: SizedBox(
+                                    width: 50,
+                                    height: 50,
+                                    child: Center(
+                                      child: AppIcon(
+                                        'alert',
+                                        size: 22,
+                                        color: AppColors.navy,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
-                      ],
-                    ),
-            ),
-
-            // ── Bottom: range, station count, and the panel
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: pad.bottom + 8,
-              child: Column(
-                key: _panelKey,
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      // Hidden while navigating: the panel shows the live
-                      // battery level there instead.
-                      if (vehicle != null && !_navigating)
-                        _RangeBubble(
-                          km: ChargingRules.remainingRangeKm(
-                            vehicle,
-                            state.batteryPct,
-                          ),
-                        ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Glass(
-                            radius: 14,
-                            blur: 12,
-                            shadow: false,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
                             ),
-                            child: Text(
-                              state.locationNote ??
-                                  (EvMapView.usesMapbox
-                                      ? state.locationIsLive
-                                            ? 'Your location · Mapbox'
-                                            : 'Mapbox'
-                                      : 'Map preview · Mapbox not connected'),
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppColors.inkSoft,
-                              ),
-                            ),
-                          ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  if (destination == null) ...[
-                    Glass(
-                      radius: 26,
-                      tint: AppColors.ink,
-                      opacity: 0.8,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
+          ),
+        ),
+
+        // ── Bottom: range, station count, and the panel
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: pad.bottom + 8,
+          child: AppAnimatedSize(
+            duration: AppMotion.slow,
+            alignment: Alignment.bottomCenter,
+            child: Column(
+              key: _panelKey,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    // Hidden while navigating: the panel shows the live
+                    // battery level there instead.
+                    if (vehicle != null && !_navigating)
+                      _RangeBubble(
+                        km: ChargingRules.remainingRangeKm(
+                          vehicle,
+                          state.batteryPct,
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          const AppIcon(
-                            'charging',
-                            size: 18,
-                            color: AppColors.cyanDeep,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Glass(
+                          radius: 14,
+                          blur: 12,
+                          shadow: false,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              vehicle == null
-                                  ? '${plural(state.stations.length, 'station')} around you'
-                                  : '${plural(state.stations.length, 'station')} around you · $compatibleCount fit your connector',
-                              style: const TextStyle(
-                                color: AppColors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13.5,
-                              ),
+                          child: Text(
+                            state.locationNote ??
+                                (EvMapView.usesMapbox
+                                    ? state.locationIsLive
+                                          ? 'Your location · Mapbox'
+                                          : 'Mapbox'
+                                    : 'Map preview · Mapbox not connected'),
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.inkSoft,
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 8),
                   ],
+                ),
+                const SizedBox(height: 8),
+                if (destination == null) ...[
                   Glass(
-                    radius: 30,
-                    opacity: 0.74,
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-                    child: AnimatedSize(
-                      duration: AppMotion.of(context, AppMotion.slow),
-                      curve: AppMotion.move,
-                      alignment: Alignment.bottomCenter,
-                      child: _navigating && option != null
-                          ? _NavPanel(
-                              option: option,
-                              vehicle: vehicle,
-                              startPct: state.batteryPct,
-                              t: t!,
-                              simulated: !_followsDevice(state, option),
-                              onEnd: _end,
-                              destination: destination!,
-                            )
-                          : destination == null
-                          ? _IdlePanel(
-                              recent: _recent,
-                              onSearch: _search,
-                              onChargeNow: _chargeNow,
-                              onStations: () => showAppSheet<void>(
-                                context,
-                                title: 'Charging stations',
-                                builder: (_) => const StationsList(),
-                              ),
-                              onService: _nearestService,
-                              onPick: _plan,
-                            )
-                          : _PreviewPanel(
-                              origin: _origin,
-                              onChangeOrigin: _pickOrigin,
-                              destination: destination,
-                              options: options,
-                              selected: _selected,
-                              vehicle: vehicle,
-                              onSelect: (i) {
-                                setState(() => _selected = i);
-                                _fit();
-                              },
-                              onClose: _clear,
-                              onStart: _start,
+                    radius: 26,
+                    tint: AppColors.ink,
+                    opacity: 0.8,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 13,
+                    ),
+                    child: Row(
+                      children: [
+                        const AppIcon(
+                          'charging',
+                          size: 18,
+                          color: AppColors.cyanDeep,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            vehicle == null
+                                ? '${plural(state.stations.length, 'station')} around you'
+                                : '${plural(state.stations.length, 'station')} around you · $compatibleCount fit your connector',
+                            style: const TextStyle(
+                              color: AppColors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13.5,
                             ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: 8),
                 ],
-              ),
+                Glass(
+                  radius: 30,
+                  opacity: 0.74,
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                  child: _navigating && option != null
+                      ? tracking(
+                          (t) => _NavPanel(
+                            option: option,
+                            vehicle: vehicle,
+                            startPct: state.batteryPct,
+                            t: t,
+                            simulated: !live,
+                            onEnd: _end,
+                            destination: destination!,
+                          ),
+                        )
+                      : destination == null
+                      ? _IdlePanel(
+                          recent: _recent,
+                          onSearch: _search,
+                          onChargeNow: _chargeNow,
+                          onStations: () => showAppSheet<void>(
+                            context,
+                            title: 'Charging stations',
+                            builder: (_) => const StationsList(),
+                          ),
+                          onService: _nearestService,
+                          onPick: _plan,
+                        )
+                      : _PreviewPanel(
+                          origin: _origin,
+                          onChangeOrigin: _pickOrigin,
+                          destination: destination,
+                          options: options,
+                          selected: _selected,
+                          vehicle: vehicle,
+                          onSelect: (i) {
+                            setState(() {
+                              _selected = i;
+                              _pendingCamera = _CameraMove.fit;
+                            });
+                          },
+                          onClose: _clear,
+                          onStart: _start,
+                        ),
+                ),
+              ],
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ],
     );
   }
 
@@ -719,17 +764,14 @@ class _RangeBubble extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedSwitcher(
-                  duration: AppMotion.of(context, AppMotion.fast),
-                  child: Text(
-                    '${km.round()}',
-                    key: ValueKey(km.round()),
-                    style: const TextStyle(
-                      color: AppColors.white,
-                      fontSize: 20,
-                      height: 1.05,
-                      fontWeight: FontWeight.w700,
-                    ),
+                // Follow the battery slider without stacking old readings.
+                Text(
+                  '${km.round()}',
+                  style: const TextStyle(
+                    color: AppColors.white,
+                    fontSize: 20,
+                    height: 1.05,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const Text(
@@ -1111,7 +1153,7 @@ class _DestinationSearchState extends State<_DestinationSearch> {
               ? const Padding(
                   padding: EdgeInsets.all(20),
                   child: Center(
-                    child: CircularProgressIndicator(color: AppColors.cyan),
+                    child: AppLoadingIndicator(label: 'Searching places'),
                   ),
                 )
               : EmptyState(
@@ -1290,25 +1332,11 @@ class _PreviewPanel extends StatelessWidget {
         if (list == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 22),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: AppColors.cyanDeep,
-                  ),
-                ),
-                SizedBox(width: 12),
-                Text('Finding routes'),
-              ],
-            ),
+            child: Center(child: AppLoadingIndicator(label: 'Finding routes')),
           )
         else ...[
           for (final (i, o) in list.indexed)
-            FadeIn(
+            FadeIn.list(
               key: ValueKey('${origin?.name}${destination.name}$i${o.label}'),
               index: i,
               child: _OptionTile(
@@ -1386,6 +1414,7 @@ class _OptionTile extends StatelessWidget {
         selected: selected,
         child: AnimatedContainer(
           duration: AppMotion.of(context, AppMotion.fast),
+          curve: AppMotion.move,
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           decoration: BoxDecoration(

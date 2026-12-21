@@ -42,10 +42,29 @@ class _HomeScreenState extends State<HomeScreen> {
         if (a != featured) a,
     ];
 
-    final list = ListView(
+    // The featured story occupies the first entrance slot.
+    final leading = rest.length.clamp(0, AppMotion.entranceRows - 1);
+    Widget story(int index) {
+      final article = rest[index];
+      return Column(
+        key: ValueKey(article.id),
+        children: [
+          if (index > 0) const Divider(),
+          if (index < leading)
+            FadeIn.list(
+              index: index + 1,
+              child: ArticleRow(article: article),
+            )
+          else
+            ArticleRow(article: article),
+        ],
+      );
+    }
+
+    final list = AppSectionList(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 14, 20, tabBarClearance),
-      children: [
+      header: [
         Row(
           children: [
             const Expanded(
@@ -86,16 +105,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
         const SizedBox(height: 14),
-        AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.standard),
-          switchInCurve: AppMotion.enter,
-          switchOutCurve: AppMotion.leave,
-          layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.topCenter,
-            children: [...previous, ?current],
-          ),
+        AppValueTransition(
+          value: _region,
+          alignment: Alignment.topCenter,
           child: Column(
-            key: ValueKey(_region),
             children: [
               if (featured == null)
                 EmptyState(
@@ -106,18 +119,19 @@ class _HomeScreenState extends State<HomeScreen> {
                       : 'News appears here once it has been collected.',
                 )
               else
-                FadeIn(child: FeaturedArticleCard(article: featured)),
-              for (final (i, a) in rest.indexed) ...[
-                if (i > 0) const Divider(),
                 FadeIn(
-                  index: i + 1,
-                  child: ArticleRow(article: a),
+                  key: ValueKey(featured.id),
+                  child: FeaturedArticleCard(article: featured),
                 ),
-              ],
+              for (var i = 0; i < leading; i++) story(i),
             ],
           ),
         ),
       ],
+      rows: SliverChildBuilderDelegate(
+        (_, i) => story(leading + i),
+        childCount: rest.length - leading,
+      ),
     );
 
     return SafeArea(

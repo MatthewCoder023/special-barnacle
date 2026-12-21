@@ -73,9 +73,12 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
           ]
         : ['About'];
     final tab = tabs.contains(_tab) ? _tab : tabs.first;
+    final members = tab == 'Members' ? _memberRows(context, state, c) : null;
 
     return DetailScaffold(
       title: c.isTribe ? 'Tribe' : 'Community',
+      // Keep the same viewport when changing tabs.
+      rows: members?.rows ?? SliverChildListDelegate.fixed(const []),
       actions: [
         if (approved && (manage || member))
           MenuButton<String>(
@@ -125,7 +128,7 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
             'Polls' => _PollsTab(community: c),
             'Voice' => _VoiceTab(community: c),
             'Events' => _EventsTab(community: c),
-            'Members' => _MembersTab(community: c),
+            'Members' => members!.header,
             _ => _AboutTab(community: c, limited: !canView),
           },
         ),
@@ -266,12 +269,9 @@ class _Header extends StatelessWidget {
             style: const TextStyle(fontSize: 13),
           ),
           const SizedBox(height: 16),
-          AnimatedSwitcher(
-            duration: AppMotion.of(context, AppMotion.standard),
-            child: KeyedSubtree(
-              key: ValueKey('$role${state.hasRequested(c)}$approved'),
-              child: action,
-            ),
+          AppValueTransition(
+            value: (role, state.hasRequested(c), approved, block),
+            child: action,
           ),
         ],
       ),
@@ -362,7 +362,8 @@ class _FeedTabState extends State<_FeedTab> {
         ],
         if (announcements.isNotEmpty) const SectionHeader('Announcements'),
         for (final (i, a) in announcements.indexed)
-          FadeIn(
+          FadeIn.list(
+            key: ValueKey((Announcement, a.id)),
             index: i,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -434,7 +435,7 @@ class _FeedTabState extends State<_FeedTab> {
             message: 'Members can post questions and experiences by topic.',
           ),
         for (final (i, d) in discussions.indexed)
-          FadeIn(
+          FadeIn.list(
             key: ValueKey(d.id),
             index: i,
             child: DiscussionCard(discussion: d, community: c),
@@ -543,7 +544,8 @@ class _TribesTab extends StatelessWidget {
             message: 'Tribes are smaller groups by model, region or interest inside a community.',
           ),
         for (final (i, t) in tribes.indexed)
-          FadeIn(
+          FadeIn.list(
+            key: ValueKey(t.id),
             index: i,
             child: CommunityCard(community: t),
           ),
@@ -582,7 +584,8 @@ class _PollsTab extends StatelessWidget {
             message: 'Proposals and polls let the group decide openly, with a deadline and a quorum.',
           ),
         for (final (i, p) in list.indexed)
-          FadeIn(
+          FadeIn.list(
+            key: ValueKey(p.id),
             index: i,
             child: _ProposalCard(proposal: p),
           ),
@@ -603,6 +606,7 @@ class _ProposalCard extends StatelessWidget {
     final open = state.isOpen(p);
     final tally = VotingRules.tally(p);
     final voted = p.votes.containsKey(state.me.id);
+    final progress = (tally.totalVotes / p.quorum).clamp(0, 1).toDouble();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
@@ -629,11 +633,17 @@ class _ProposalCard extends StatelessWidget {
             const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: (tally.totalVotes / p.quorum).clamp(0, 1).toDouble(),
-                minHeight: 7,
-                backgroundColor: AppColors.cyanSoft,
-                color: tally.quorumMet ? AppColors.success : AppColors.cyan,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: progress),
+                duration: AppMotion.of(context, AppMotion.standard),
+                curve: AppMotion.move,
+                builder: (_, value, _) => LinearProgressIndicator(
+                  value: value,
+                  semanticsValue: '${(progress * 100).round()}%',
+                  minHeight: 7,
+                  backgroundColor: AppColors.cyanSoft,
+                  color: tally.quorumMet ? AppColors.success : AppColors.cyan,
+                ),
               ),
             ),
             const SizedBox(height: 6),
@@ -753,7 +763,7 @@ class _VoiceTab extends StatelessWidget {
             message: 'Members can file a concern with a category, location and photo.',
           ),
         for (final (i, k) in concerns.indexed)
-          FadeIn(
+          FadeIn.list(
             key: ValueKey(k.id),
             index: i,
             child: ConcernCard(concern: k),
@@ -794,7 +804,8 @@ class _EventsTab extends StatelessWidget {
             message: 'Meetups, convoys, drives and outreach appear here.',
           ),
         for (final (i, e) in list.indexed)
-          FadeIn(
+          FadeIn.list(
+            key: ValueKey(e.id),
             index: i,
             child: EventCard(event: e),
           ),
@@ -805,148 +816,169 @@ class _EventsTab extends StatelessWidget {
 
 // ───────────────────────────────── Members ─────────────────────────────────
 
-class _MembersTab extends StatelessWidget {
-  const _MembersTab({required this.community});
+({Widget header, SliverChildDelegate rows}) _memberRows(
+  BuildContext context,
+  AppState state,
+  Community c,
+) {
+  final manage = state.canManage(c);
+  final leader = state.isLeaderOf(c);
+  final requests = manage ? [...c.joinRequests] : const <String>[];
+  final members = c.members.entries.toList()
+    ..sort((a, b) => a.value.index.compareTo(b.value.index));
+  final title = Theme.of(context).textTheme.titleMedium;
+  // Requests, member count, then members share one scroll position.
+  final count = requests.length + 1 + members.length;
+  final leading = count.clamp(0, AppMotion.entranceRows + 1);
+
+  Widget row(int index) {
+    if (index < requests.length) {
+      final id = requests[index];
+      return Padding(
+        key: ValueKey(('request', id)),
+        padding: const EdgeInsets.only(bottom: 10),
+        child: _RequestCard(community: c, userId: id),
+      );
+    }
+    if (index == requests.length) {
+      return Padding(
+        padding: EdgeInsets.only(top: requests.isEmpty ? 0 : 10, bottom: 10),
+        child: Text(plural(members.length, 'member'), style: title),
+      );
+    }
+    final i = index - requests.length - 1;
+    final entry = members[i];
+    final member = _MemberRow(
+      key: ValueKey(entry.key),
+      community: c,
+      entry: entry,
+      manage: manage,
+      leader: leader,
+    );
+    if (index >= leading) return member;
+    return FadeIn.list(key: member.key, index: i, child: member);
+  }
+
+  return (
+    header: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (requests.isNotEmpty) ...[
+          Text('Join requests', style: title),
+          const SizedBox(height: 10),
+        ],
+        for (var i = 0; i < leading; i++) row(i),
+      ],
+    ),
+    rows: SliverChildBuilderDelegate(
+      (_, i) => row(leading + i),
+      childCount: count - leading,
+    ),
+  );
+}
+
+class _MemberRow extends StatelessWidget {
+  const _MemberRow({
+    super.key,
+    required this.community,
+    required this.entry,
+    required this.manage,
+    required this.leader,
+  });
 
   final Community community;
+  final MapEntry<String, GroupRole> entry;
+  final bool manage;
+  final bool leader;
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    final state = context.read<AppState>();
     final c = community;
-    final manage = state.canManage(c);
-    final leader = state.isLeaderOf(c);
-    final members = c.members.entries.toList()
-      ..sort((a, b) => a.value.index.compareTo(b.value.index));
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (manage && c.joinRequests.isNotEmpty) ...[
-          Text('Join requests', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 10),
-          for (final id in [...c.joinRequests])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _RequestCard(community: c, userId: id),
-            ),
-          const SizedBox(height: 10),
-        ],
-        Text(
-          plural(members.length, 'member'),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 10),
-        for (final (i, entry) in members.indexed)
-          FadeIn(
-            key: ValueKey(entry.key),
-            index: i,
-            child: Builder(
-              builder: (context) {
-                final user = state.userById(entry.key);
-                final isSelf = entry.key == state.me.id;
-                final canAct =
-                    manage && !isSelf && entry.value != GroupRole.leader;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.line),
-                  ),
-                  child: Row(
-                    children: [
-                      Avatar(
-                        user?.initials ?? '?',
-                        imageUrl: user?.avatarUrl,
-                        imageBytes: user?.avatarBytes,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${user?.name ?? 'Former member'}${isSelf ? ' (you)' : ''}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              (user?.showVehicle ?? true) || manage || isSelf
-                                  ? user?.vehicle?.name ??
-                                        'No vehicle on profile'
-                                  : 'Vehicle not shared',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (user?.isVerified ?? false) ...[
-                        const Tag(
-                          'Verified',
-                          tone: Tone.success,
-                          icon: 'check',
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (entry.value != GroupRole.member)
-                        Tag(entry.value.label, tone: Tone.teal),
-                      if (canAct) ...[
-                        const SizedBox(width: 6),
-                        Builder(
-                          builder: (anchor) => Pressable(
-                            label: 'Member options',
-                            onTap: () async {
-                              final v = await showAppMenu<String>(anchor, [
-                                if (leader && entry.value == GroupRole.member)
-                                  const AppMenuItem(
-                                    'officer',
-                                    'Make officer',
-                                    icon: 'shield',
-                                  ),
-                                if (leader && entry.value == GroupRole.officer)
-                                  const AppMenuItem(
-                                    'member',
-                                    'Remove officer role',
-                                    icon: 'profile',
-                                  ),
-                                const AppMenuItem(
-                                  'remove',
-                                  'Remove from group',
-                                  icon: 'close',
-                                  danger: true,
-                                ),
-                              ]);
-                              if (v == 'officer') {
-                                state.setRole(c, entry.key, GroupRole.officer);
-                              } else if (v == 'member') {
-                                state.setRole(c, entry.key, GroupRole.member);
-                              } else if (v == 'remove') {
-                                state.removeMember(c, entry.key);
-                              }
-                            },
-                            child: const Padding(
-                              padding: EdgeInsets.all(6),
-                              child: AppIcon(
-                                'more',
-                                size: 18,
-                                color: AppColors.inkSoft,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
+    final user = state.userById(entry.key);
+    final isSelf = entry.key == state.me.id;
+    final canAct = manage && !isSelf && entry.value != GroupRole.leader;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(
+        children: [
+          Avatar(
+            user?.initials ?? '?',
+            imageUrl: user?.avatarUrl,
+            imageBytes: user?.avatarBytes,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${user?.name ?? 'Former member'}${isSelf ? ' (you)' : ''}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  (user?.showVehicle ?? true) || manage || isSelf
+                      ? user?.vehicle?.name ?? 'No vehicle on profile'
+                      : 'Vehicle not shared',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ),
           ),
-      ],
+          if (user?.isVerified ?? false) ...[
+            const Tag('Verified', tone: Tone.success, icon: 'check'),
+            const SizedBox(width: 6),
+          ],
+          if (entry.value != GroupRole.member)
+            Tag(entry.value.label, tone: Tone.teal),
+          if (canAct) ...[
+            const SizedBox(width: 6),
+            Builder(
+              builder: (anchor) => Pressable(
+                label: 'Member options',
+                onTap: () async {
+                  final v = await showAppMenu<String>(anchor, [
+                    if (leader && entry.value == GroupRole.member)
+                      const AppMenuItem(
+                        'officer',
+                        'Make officer',
+                        icon: 'shield',
+                      ),
+                    if (leader && entry.value == GroupRole.officer)
+                      const AppMenuItem(
+                        'member',
+                        'Remove officer role',
+                        icon: 'profile',
+                      ),
+                    const AppMenuItem(
+                      'remove',
+                      'Remove from group',
+                      icon: 'close',
+                      danger: true,
+                    ),
+                  ]);
+                  if (v == 'officer') {
+                    state.setRole(c, entry.key, GroupRole.officer);
+                  } else if (v == 'member') {
+                    state.setRole(c, entry.key, GroupRole.member);
+                  } else if (v == 'remove') {
+                    state.removeMember(c, entry.key);
+                  }
+                },
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: AppIcon('more', size: 18, color: AppColors.inkSoft),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

@@ -49,13 +49,40 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   /// Coalesces updates: during navigation the inputs change every frame, but
   /// the map only needs about fifteen updates a second.
   Timer? _syncTimer;
-  List<Place>? _pendingFit;
+  bool _syncing = false;
+  bool _layersDirty = true;
+
+  bool _cameraReady = false;
+  VoidCallback? _pendingCamera;
+  int _cameraRevision = 0;
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = AppMotion.reduced(context);
+    if (reduced && !_reduced && _cameraReady) {
+      _map?.cancelCameraAnimation().catchError((Object e) {
+        debugPrint('EVYAHE map (cancel camera): $e');
+      });
+    }
+    _reduced = reduced;
+  }
 
   @override
   void didUpdateWidget(MapboxEvMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.config.bottomInset != widget.config.bottomInset) {
       _placeOrnaments();
+    }
+    // A simulation tick only changes progress. Avoid encoding every station
+    // and the entire road geometry again for each position update.
+    final old = oldWidget.config;
+    final next = widget.config;
+    if (old.markers != next.markers ||
+        old.routes != next.routes ||
+        old.selectedRoute != next.selectedRoute) {
+      _layersDirty = true;
     }
     _scheduleSync();
   }
@@ -123,15 +150,21 @@ class MapboxEvMapState extends State<MapboxEvMap> {
 
   static double _sinh(double x) => (math.exp(x) - math.exp(-x)) / 2;
 
-  mb.MapAnimationOptions _animation([int ms = 600]) =>
-      mb.MapAnimationOptions(duration: AppMotion.reduced(context) ? 0 : ms);
+  Future<void> _move(mb.MapboxMap map, mb.CameraOptions camera) {
+    if (_reduced) return map.setCamera(camera);
+    return map.easeTo(
+      camera,
+      mb.MapAnimationOptions(duration: AppMotion.slow.inMilliseconds),
+    );
+  }
 
   /// Moves the camera so every point in [points] is visible.
   Future<void> fitTo(List<Place> points) async {
     final map = _map;
     if (points.isEmpty) return;
-    if (map == null) {
-      _pendingFit = points;
+    _cameraRevision++;
+    if (!_cameraReady || map == null) {
+      _pendingCamera = () => fitTo(points);
       return;
     }
     try {
@@ -139,7 +172,7 @@ class MapboxEvMapState extends State<MapboxEvMap> {
       // throws and the bounds form returns the current zoom unchanged.
       final camera = _cameraFor(points);
       if (camera == null || !mounted) return;
-      await map.easeTo(camera, _animation());
+      await _move(map, camera);
     } catch (e) {
       debugPrint('EVYAHE map (fit): $e');
       // A camera that cannot be computed leaves the view where it is.
@@ -149,15 +182,19 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   /// Returns to the driver's position at the default zoom.
   Future<void> recenter() async {
     final map = _map;
-    if (map == null) return;
+    _cameraRevision++;
+    if (!_cameraReady || map == null) {
+      _pendingCamera = recenter;
+      return;
+    }
     try {
-      await map.easeTo(
+      await _move(
+        map,
         mb.CameraOptions(
           center: _at(widget.config.origin),
           zoom: 13.5,
           padding: _padding(),
         ),
-        _animation(),
       );
     } catch (e) {
       debugPrint('EVYAHE map (recenter): $e');
@@ -168,6 +205,7 @@ class MapboxEvMapState extends State<MapboxEvMap> {
 
   Future<void> _onMapCreated(mb.MapboxMap map) async {
     _map = map;
+    _cameraReady = false;
     try {
       await map.setBounds(
         mb.CameraBoundsOptions(
@@ -199,9 +237,11 @@ class MapboxEvMapState extends State<MapboxEvMap> {
       debugPrint('EVYAHE map (setup): $e');
       // Settings are cosmetic; the map still works without them.
     }
-    final fit = _pendingFit;
-    _pendingFit = null;
-    if (fit != null && mounted) fitTo(fit);
+    if (!mounted || map != _map) return;
+    _cameraReady = true;
+    final move = _pendingCamera;
+    _pendingCamera = null;
+    move?.call();
   }
 
   /// The Mapbox logo and attribution must stay visible, so lift them above
@@ -301,6 +341,7 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     _addInteractions(map);
     _styleReady = true;
     _sent.clear();
+    _layersDirty = true;
     await _sync();
   }
 
@@ -344,14 +385,20 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     final map = _map;
     final c = geometry['coordinates'];
     if (map == null || c is! List || c.length < 2) return;
-    final state = await map.getCameraState();
-    await map.easeTo(
-      mb.CameraOptions(
-        center: _point((c[1] as num).toDouble(), (c[0] as num).toDouble()),
-        zoom: state.zoom + 2,
-      ),
-      _animation(400),
-    );
+    final revision = ++_cameraRevision;
+    try {
+      final state = await map.getCameraState();
+      if (!mounted || map != _map || revision != _cameraRevision) return;
+      await _move(
+        map,
+        mb.CameraOptions(
+          center: _point((c[1] as num).toDouble(), (c[0] as num).toDouble()),
+          zoom: state.zoom + 2,
+        ),
+      );
+    } catch (e) {
+      debugPrint('EVYAHE map (cluster zoom): $e');
+    }
   }
 
   // ─────────────────────────────── Data ───────────────────────────────
@@ -363,7 +410,40 @@ class MapboxEvMapState extends State<MapboxEvMap> {
 
   Future<void> _sync() async {
     if (!mounted || !_styleReady) return;
+    if (_syncing) {
+      _scheduleSync();
+      return;
+    }
+    _syncing = true;
+    try {
+      if (_layersDirty) {
+        _layersDirty = false;
+        await _syncLayers(widget.config);
+      }
+      if (mounted) await _syncPosition();
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  Future<void> _syncPosition() async {
     final c = widget.config;
+    final selected = c.selectedRoute < c.routes.length
+        ? c.routes[c.selectedRoute]
+        : null;
+    final progress = c.progress;
+    final traveled = selected != null && progress != null
+        ? _alongRoute(selected, progress)
+        : null;
+    final here = traveled?.last ?? c.origin;
+    await _send(_traveled, [
+      if (traveled != null && traveled.length > 1)
+        _lineFeature(traveled, const {}),
+    ]);
+    await _send(_me, [_pointFeature(here, const {})]);
+  }
+
+  Future<void> _syncLayers(EvMapView c) async {
     final stations = <Map<String, Object?>>[];
     final pins = <Map<String, Object?>>[];
     for (var i = 0; i < c.markers.length; i++) {
@@ -388,15 +468,6 @@ class MapboxEvMapState extends State<MapboxEvMap> {
       );
     }
 
-    final selected = c.selectedRoute < c.routes.length
-        ? c.routes[c.selectedRoute]
-        : null;
-    final progress = c.progress;
-    final traveled = selected != null && progress != null
-        ? _alongRoute(selected, progress)
-        : null;
-    final here = traveled?.last ?? c.origin;
-
     await _send(_stations, stations);
     await _send(_pins, pins);
     await _send(_routes, [
@@ -404,16 +475,11 @@ class MapboxEvMapState extends State<MapboxEvMap> {
         if (c.routes[i].length > 1)
           _lineFeature(c.routes[i], {'sel': i == c.selectedRoute}),
     ]);
-    await _send(_traveled, [
-      if (traveled != null && traveled.length > 1)
-        _lineFeature(traveled, const {}),
-    ]);
-    await _send(_me, [_pointFeature(here, const {})]);
   }
 
   Future<void> _send(String source, List<Map<String, Object?>> features) async {
     final map = _map;
-    if (map == null) return;
+    if (map == null || !mounted) return;
     final data = jsonEncode({
       'type': 'FeatureCollection',
       'features': features,
@@ -425,6 +491,9 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     } catch (e) {
       debugPrint('EVYAHE map (source $source): $e');
       _sent.remove(source);
+      if (source == _stations || source == _pins || source == _routes) {
+        _layersDirty = true;
+      }
     }
   }
 
@@ -755,15 +824,24 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     ];
   }
 
+  // Keep the platform view configuration stable across driver updates.
+  late final _mapWidget = mb.MapWidget(
+    key: const ValueKey('evyahe-mapbox'),
+    styleUri: mb.MapboxStyles.STANDARD,
+    onMapCreated: _onMapCreated,
+    onStyleLoadedListener: _onStyleLoaded,
+    onMapLoadErrorListener: _onLoadError,
+  );
+
   @override
   Widget build(BuildContext context) {
     _viewSize = MediaQuery.sizeOf(context);
-    return mb.MapWidget(
-      key: const ValueKey('evyahe-mapbox'),
-      styleUri: mb.MapboxStyles.STANDARD,
-      onMapCreated: _onMapCreated,
-      onStyleLoadedListener: _onStyleLoaded,
-      onMapLoadErrorListener: _onLoadError,
+    return Listener(
+      onPointerDown: (_) {
+        _pendingCamera = null;
+        _cameraRevision++;
+      },
+      child: _mapWidget,
     );
   }
 }

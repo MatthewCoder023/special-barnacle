@@ -43,7 +43,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             message: 'Announcements, approvals and event updates appear here.',
           ),
         for (final (i, n) in _items.indexed)
-          FadeIn(
+          FadeIn.list(
+            key: ObjectKey(n),
             index: i,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),

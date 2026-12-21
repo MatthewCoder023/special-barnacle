@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_motion.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
@@ -159,10 +158,10 @@ class StationDetailScreen extends StatelessWidget {
           onAction: () => _report(context, s),
         ),
         AppCard(
-          child: AnimatedSwitcher(
-            duration: AppMotion.of(context, AppMotion.standard),
+          child: AppValueTransition(
+            value: (condition, latest?.createdAt),
+            alignment: Alignment.topLeft,
             child: Column(
-              key: ValueKey(latest?.createdAt),
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Tag(
@@ -230,11 +229,10 @@ class StationDetailScreen extends StatelessWidget {
               ),
               if (state.canParticipate) ...[
                 const SizedBox(height: 12),
-                AnimatedSwitcher(
-                  duration: AppMotion.of(context, AppMotion.standard),
+                AppValueTransition(
+                  value: (mine != null, mine?.charging),
                   child: mine == null
                       ? Row(
-                          key: const ValueKey('in'),
                           children: [
                             Expanded(
                               child: AppButton(
@@ -262,7 +260,6 @@ class StationDetailScreen extends StatelessWidget {
                           ],
                         )
                       : Row(
-                          key: const ValueKey('out'),
                           children: [
                             if (!mine.charging) ...[
                               Expanded(
@@ -335,11 +332,11 @@ class _QueueCount extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.standard),
+        AppValueTransition(
+          value: value,
+          alignment: Alignment.centerLeft,
           child: Text(
             '$value',
-            key: ValueKey(value),
             style: TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,

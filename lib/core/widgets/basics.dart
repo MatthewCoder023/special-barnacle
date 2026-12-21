@@ -48,6 +48,13 @@ class Pressable extends StatefulWidget {
 class _PressableState extends State<Pressable> {
   bool _down = false;
 
+  @override
+  void didUpdateWidget(Pressable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Removing the gesture recognizer can interrupt a press before onTapUp.
+    if (widget.onTap == null) _down = false;
+  }
+
   void _set(bool value) {
     if (_down != value && mounted) setState(() => _down = value);
   }
@@ -55,27 +62,92 @@ class _PressableState extends State<Pressable> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
+    final reduced = AppMotion.reduced(context);
     return Semantics(
       button: true,
       enabled: enabled,
       label: widget.label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: enabled ? (_) => _set(true) : null,
+        onTapDown: enabled && !reduced ? (_) => _set(true) : null,
         onTapUp: enabled ? (_) => _set(false) : null,
         onTapCancel: enabled ? () => _set(false) : null,
         onTap: widget.onTap,
         child: AnimatedScale(
-          scale: _down && !AppMotion.reduced(context) ? 0.97 : 1,
-          duration: _down ? AppMotion.press : const Duration(milliseconds: 40),
+          scale: _down && !reduced ? AppMotion.pressedScale : 1,
+          duration: AppMotion.of(
+            context,
+            _down ? AppMotion.press : AppMotion.release,
+          ),
           curve: AppMotion.enter,
           child: AnimatedOpacity(
             opacity: enabled ? 1 : 0.5,
-            duration: AppMotion.fast,
+            duration: AppMotion.of(context, AppMotion.fast),
+            curve: AppMotion.move,
             child: widget.child,
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Status for indeterminate work. Keep the text visible in both modes.
+class AppLoadingIndicator extends StatelessWidget {
+  const AppLoadingIndicator({
+    super.key,
+    this.label = 'Loading…',
+    this.stacked = false,
+    this.textStyle,
+  });
+
+  final String label;
+  final bool stacked;
+  final TextStyle? textStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = stacked ? 22.0 : 18.0;
+    final color = stacked
+        ? AppColors.cyan
+        : textStyle?.color ?? AppColors.cyanDeep;
+    final indicator = SizedBox.square(
+      dimension: size,
+      child: AppMotion.reduced(context)
+          ? AppIcon('clock', size: size, color: color)
+          : CircularProgressIndicator(
+              strokeWidth: stacked ? 2.5 : 2,
+              color: color,
+            ),
+    );
+    return Semantics(
+      liveRegion: true,
+      label: label,
+      excludeSemantics: true,
+      child: stacked
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                indicator,
+                const SizedBox(height: 14),
+                Text(label, style: textStyle),
+              ],
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                indicator,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    style: textStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -91,6 +163,7 @@ class AppButton extends StatelessWidget {
     this.kind = AppButtonKind.primary,
     this.expand = false,
     this.small = false,
+    this.busy = false,
   });
 
   final String label;
@@ -99,6 +172,7 @@ class AppButton extends StatelessWidget {
   final AppButtonKind kind;
   final bool expand;
   final bool small;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -109,8 +183,13 @@ class AppButton extends StatelessWidget {
       AppButtonKind.ghost => (Colors.transparent, AppColors.cyanDeep),
       AppButtonKind.danger => (AppColors.dangerSoft, AppColors.danger),
     };
+    final style = TextStyle(
+      color: fg,
+      fontWeight: FontWeight.w600,
+      fontSize: small ? 13 : 15,
+    );
     return Pressable(
-      onTap: onTap,
+      onTap: busy ? null : onTap,
       child: Container(
         width: expand ? double.infinity : null,
         padding: EdgeInsets.symmetric(
@@ -124,7 +203,7 @@ class AppButton extends StatelessWidget {
               ? AppColors.brandGradient
               : null,
           borderRadius: BorderRadius.circular(small ? 12 : 16),
-          boxShadow: kind == AppButtonKind.primary && onTap != null
+          boxShadow: kind == AppButtonKind.primary && onTap != null && !busy
               ? [
                   BoxShadow(
                     color: AppColors.cyan.withValues(alpha: 0.28),
@@ -138,21 +217,19 @@ class AppButton extends StatelessWidget {
           mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[
+            if (icon != null && !busy) ...[
               AppIcon(icon!, size: small ? 16 : 18, color: fg),
               const SizedBox(width: 8),
             ],
             Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: fg,
-                  fontWeight: FontWeight.w600,
-                  fontSize: small ? 13 : 15,
-                ),
-              ),
+              child: busy
+                  ? AppLoadingIndicator(label: 'Please wait', textStyle: style)
+                  : Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style,
+                    ),
             ),
           ],
         ),
@@ -667,11 +744,10 @@ class StatTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          AnimatedSwitcher(
-            duration: AppMotion.of(context, AppMotion.standard),
+          AppValueTransition(
+            value: value,
             child: Text(
               value,
-              key: ValueKey(value),
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
           ),
@@ -826,35 +902,73 @@ class NoticeBox extends StatelessWidget {
   }
 }
 
-/// Fades and lifts a child into place. List items pass their [index] so the
-/// entrances stagger by 30 ms (UI rule 3). Reduced motion shows it at once.
-class FadeIn extends StatefulWidget {
-  const FadeIn({super.key, required this.child, this.index = 0});
+/// A zero-duration AnimatedSize can request a second layout during layout.
+/// Render the target size directly when the user has disabled motion.
+class AppAnimatedSize extends StatelessWidget {
+  const AppAnimatedSize({
+    super.key,
+    required this.child,
+    this.alignment = Alignment.topCenter,
+    this.duration = AppMotion.standard,
+  });
 
   final Widget child;
-  final int index;
+  final Alignment alignment;
+  final Duration duration;
 
   @override
-  State<FadeIn> createState() => _FadeInState();
+  Widget build(BuildContext context) {
+    if (AppMotion.reduced(context)) return child;
+    return AnimatedSize(
+      duration: duration,
+      curve: AppMotion.move,
+      alignment: alignment,
+      child: child,
+    );
+  }
 }
 
-class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AppMotion.slow,
-  );
-  late final Animation<double> _curve = CurvedAnimation(
-    parent: _controller,
-    curve: AppMotion.enter,
-  );
+/// Reveal details in place. Keep their state through a reversal, but remove
+/// their actions as soon as closing starts and unmount once fully closed.
+class AppReveal extends StatefulWidget {
+  const AppReveal({super.key, required this.expanded, required this.builder});
+
+  final bool expanded;
+  final WidgetBuilder builder;
 
   @override
-  void initState() {
-    super.initState();
-    final delay = AppMotion.stagger * widget.index.clamp(0, 8);
-    Future.delayed(delay, () {
-      if (mounted) _controller.forward();
-    });
+  State<AppReveal> createState() => _AppRevealState();
+}
+
+class _AppRevealState extends State<AppReveal>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    value: widget.expanded ? 1 : 0,
+    duration: AppMotion.standard,
+    reverseDuration: AppMotion.exitOf(AppMotion.standard),
+  );
+  late final _progress = _controller.drive(CurveTween(curve: AppMotion.move));
+  late bool _reduced;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduced(context);
+    if (_reduced) _controller.value = widget.expanded ? 1 : 0;
+  }
+
+  @override
+  void didUpdateWidget(AppReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expanded == widget.expanded) return;
+    if (_reduced) {
+      _controller.value = widget.expanded ? 1 : 0;
+    } else if (widget.expanded) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
   }
 
   @override
@@ -865,8 +979,213 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (AppMotion.reduced(context)) return widget.child;
-    return FadeTransition(
+    return AnimatedBuilder(
+      animation: _progress,
+      builder: (_, child) {
+        final progress = _progress.value;
+        if (progress == 0) return const SizedBox(width: double.infinity);
+        return ClipRect(
+          clipBehavior: progress == 1 ? Clip.none : Clip.hardEdge,
+          child: Align(
+            alignment: Alignment.topLeft,
+            heightFactor: progress,
+            child: Opacity(opacity: progress, child: child),
+          ),
+        );
+      },
+      child: IgnorePointer(
+        ignoring: !widget.expanded,
+        child: ExcludeFocus(
+          excluding: !widget.expanded,
+          child: ExcludeSemantics(
+            excluding: !widget.expanded,
+            child: Builder(builder: widget.builder),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Crossfades discrete values without exposing stale controls or labels.
+class AppValueTransition extends StatefulWidget {
+  const AppValueTransition({
+    super.key,
+    required this.value,
+    required this.child,
+    this.alignment = Alignment.center,
+    this.duration = AppMotion.standard,
+  });
+
+  final Object value;
+  final Widget child;
+  final Alignment alignment;
+  final Duration duration;
+
+  @override
+  State<AppValueTransition> createState() => _AppValueTransitionState();
+}
+
+class _AppValueTransitionState extends State<AppValueTransition> {
+  // AnimatedSwitcher keeps its original controllers while preferences change.
+  // Once an exit is hidden it must not reappear when motion is re-enabled.
+  Set<Key?> _hidden = const {};
+  bool _settled = false;
+
+  @override
+  void didUpdateWidget(AppValueTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != oldWidget.value) _settled = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = AppMotion.reduced(context);
+    // An interrupted entrance also stays fully visible until the next value.
+    if (reduced) _settled = true;
+    final effectiveDuration = reduced ? Duration.zero : widget.duration;
+    return AnimatedSwitcher(
+      duration: effectiveDuration,
+      reverseDuration: AppMotion.exitOf(effectiveDuration),
+      switchInCurve: AppMotion.enter,
+      switchOutCurve: AppMotion.leave,
+      transitionBuilder: _settled
+          ? _instant
+          : AnimatedSwitcher.defaultTransitionBuilder,
+      layoutBuilder: (current, previous) {
+        if (previous.isEmpty) {
+          _hidden = const {};
+        } else if (reduced) {
+          _hidden = {for (final entry in previous) entry.key};
+        }
+        // A → B → A → B can leave two outgoing entries keyed A. Keep
+        // only the latest of each panel, with the active one on top.
+        final panels = {
+          for (final entry in previous)
+            if (!_hidden.contains(entry.key)) entry.key: entry,
+          current?.key: ?current,
+        };
+        return Stack(
+          alignment: widget.alignment,
+          children: [
+            for (final entry in panels.values)
+              IgnorePointer(
+                key: entry.key,
+                ignoring: entry != current,
+                child: ExcludeFocus(
+                  excluding: entry != current,
+                  child: ExcludeSemantics(
+                    excluding: entry != current,
+                    child: HeroMode(enabled: entry == current, child: entry),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+      child: KeyedSubtree(key: ValueKey(widget.value), child: widget.child),
+    );
+  }
+
+  // A switch already in flight keeps its original controller duration.
+  static Widget _instant(Widget child, Animation<double> animation) =>
+      AnimatedSwitcher.defaultTransitionBuilder(
+        child,
+        kAlwaysCompleteAnimation,
+      );
+}
+
+/// A transparent Flutter FadeTransition normally still accepts taps.
+class AppFade extends StatelessWidget {
+  const AppFade({super.key, required this.opacity, required this.child});
+
+  final Animation<double> opacity;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: opacity,
+      builder: (_, child) =>
+          IgnorePointer(ignoring: opacity.value == 0, child: child),
+      child: FadeTransition(opacity: opacity, child: child),
+    );
+  }
+}
+
+/// Fades and lifts a child once. The stagger is part of the same timeline
+/// so disposing a row or enabling reduced motion also cancels its delay.
+class FadeIn extends StatefulWidget {
+  const FadeIn({super.key, required this.child, this.index = 0})
+    : _list = false,
+      stagger = true;
+
+  /// Animate only the leading rows. Scrolling into a long list should
+  /// never reveal a blank row waiting for its entrance.
+  const FadeIn.list({
+    super.key,
+    required this.child,
+    required this.index,
+    this.stagger = true,
+  }) : _list = true;
+
+  final Widget child;
+  final int index;
+  final bool stagger;
+  final bool _list;
+
+  @override
+  State<FadeIn> createState() => _FadeInState();
+}
+
+class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
+  // Decide once per keyed row so reordering never remounts its content.
+  late final bool _skip =
+      widget._list && widget.index >= AppMotion.entranceRows;
+  late final AnimationController _controller;
+  late final Animation<double> _curve;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_skip) return;
+    final delay = widget.stagger
+        ? AppMotion.staggerFor(widget.index)
+        : Duration.zero;
+    final total = delay + AppMotion.standard;
+    _controller = AnimationController(vsync: this, duration: total);
+    _curve = _controller.drive(
+      CurveTween(
+        curve: Interval(
+          delay.inMilliseconds / total.inMilliseconds,
+          1,
+          curve: AppMotion.enter,
+        ),
+      ),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_skip) return;
+    if (AppMotion.reduced(context)) {
+      _controller.value = 1;
+    } else if (_controller.isDismissed) {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (!_skip) _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_skip) return widget.child;
+    return AppFade(
       opacity: _curve,
       child: SlideTransition(
         position: Tween(
@@ -875,6 +1194,45 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
         ).animate(_curve),
         child: widget.child,
       ),
+    );
+  }
+}
+
+/// Keep the header and the small group of entering rows mounted so scrolling
+/// back doesn't replay their entrance. Build the rest in the same viewport.
+class AppSectionList extends StatelessWidget {
+  const AppSectionList({
+    super.key,
+    required this.padding,
+    required this.header,
+    required this.rows,
+    this.physics,
+  });
+
+  final EdgeInsets padding;
+  final List<Widget> header;
+  final SliverChildDelegate rows;
+  final ScrollPhysics? physics;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(
+      physics: physics,
+      slivers: [
+        SliverPadding(
+          padding: padding.copyWith(bottom: 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: header,
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: padding.copyWith(top: 0),
+          sliver: SliverList(delegate: rows),
+        ),
+      ],
     );
   }
 }

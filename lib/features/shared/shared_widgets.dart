@@ -91,19 +91,10 @@ class Swap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: AppMotion.of(context, AppMotion.standard),
-      reverseDuration: AppMotion.of(
-        context,
-        AppMotion.exitOf(AppMotion.standard),
-      ),
-      switchInCurve: AppMotion.enter,
-      switchOutCurve: AppMotion.leave,
-      layoutBuilder: (current, previous) => Stack(
-        alignment: Alignment.topCenter,
-        children: [...previous, ?current],
-      ),
-      child: KeyedSubtree(key: ValueKey(id), child: child),
+    return AppValueTransition(
+      value: id,
+      alignment: Alignment.topCenter,
+      child: child,
     );
   }
 }
@@ -185,6 +176,7 @@ class HelpfulButton extends StatelessWidget {
       label: 'Mark as helpful',
       child: AnimatedContainer(
         duration: AppMotion.of(context, AppMotion.fast),
+        curve: AppMotion.move,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: mine ? AppColors.tealSoft : AppColors.cyanMist,
@@ -199,12 +191,16 @@ class HelpfulButton extends StatelessWidget {
               color: mine ? AppColors.tealDeep : AppColors.inkSoft,
             ),
             const SizedBox(width: 6),
-            Text(
-              'Helpful · ${votes.length}',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: mine ? AppColors.tealDeep : AppColors.inkSoft,
+            AppValueTransition(
+              value: votes.length,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Helpful · ${votes.length}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: mine ? AppColors.tealDeep : AppColors.inkSoft,
+                ),
               ),
             ),
           ],
@@ -618,11 +614,14 @@ class ReviewSection extends StatelessWidget {
         else ...[
           Row(
             children: [
-              Text(
-                rating.toStringAsFixed(1),
-                style: const TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w700,
+              AppValueTransition(
+                value: rating.toStringAsFixed(1),
+                child: Text(
+                  rating.toStringAsFixed(1),
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -636,7 +635,8 @@ class ReviewSection extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           for (final (i, r) in list.indexed)
-            FadeIn(
+            FadeIn.list(
+              key: ValueKey(r.id),
               index: i,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 10),

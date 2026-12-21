@@ -152,8 +152,11 @@ class FakeStore implements RemoteStore {
   }
 
   @override
-  Future<Map<String, List<Row>>> loadStationActivity() async {
+  Future<Map<String, List<Row>>> loadStationActivity({
+    required DateTime reportsSince,
+  }) async {
     activityLoads++;
+    lastReportsSince = reportsSince;
     final tables = _tables();
     extra.forEach((table, rows) => tables[table] = [...?tables[table], ...rows]);
     return {for (final t in stationActivityTables) t: tables[t] ?? []};
@@ -163,6 +166,7 @@ class FakeStore implements RemoteStore {
   Map<String, Map<String, dynamic>> functionReplies = {};
   final calls = <(String name, Map<String, dynamic> body)>[];
   int activityLoads = 0;
+  DateTime? lastReportsSince;
 
   @override
   Future<Map<String, dynamic>> callFunction(String name, Map<String, dynamic> body) async {
@@ -458,9 +462,43 @@ void main() {
       await state.refreshStationActivity();
       final station = state.stations.single;
       expect(ChargingRules.waitingCount(station, state.now), 1);
+      // The report already loaded comes back in the overlap but is not
+      // added twice.
       expect(station.reports, hasLength(1));
       expect(store.loads, loadsBefore);
       expect(store.activityLoads, 1);
+      // Only reports since the newest one known are asked for, with a
+      // few minutes of overlap.
+      final newest = station.reports.single.createdAt;
+      expect(store.lastReportsSince, newest.subtract(const Duration(minutes: 5)));
+    });
+
+    test('a refresh adds new status reports and keeps the old ones', () async {
+      store.extra = {
+        'status_reports': [
+          {
+            'id': 'y',
+            'station_id': _station,
+            'user_id': _leader,
+            'working': false,
+            'note': 'Charger 2 down',
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          },
+        ],
+      };
+      await state.refreshStationActivity();
+      final station = state.stations.single;
+      expect(station.reports.map((r) => r.id), unorderedEquals(['x', 'y']));
+      expect(ChargingRules.condition(station, state.now), StationCondition.notWorking);
+    });
+
+    test('a status report is sent with the id it has on the device', () async {
+      final station = state.stations.single;
+      state.reportStatus(station, working: true);
+      await pumpEventQueue();
+      final row = store.writes.lastWhere((w) => w.$2 == 'status_reports').$3;
+      expect(row['id'], station.reports.last.id);
+      expect(row['id'], isNotNull);
     });
 
     test('signed in, routes go through the Mapbox Edge Function', () {

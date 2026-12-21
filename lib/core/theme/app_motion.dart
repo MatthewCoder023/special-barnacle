@@ -9,10 +9,21 @@ class AppMotion {
   AppMotion._();
 
   static const press = Duration(milliseconds: 80);
+  static const release = Duration(milliseconds: 40);
   static const fast = Duration(milliseconds: 150);
+  static const menu = Duration(milliseconds: 180);
   static const standard = Duration(milliseconds: 200);
   static const slow = Duration(milliseconds: 250);
+  static const successPulse = Duration(milliseconds: 320);
   static const stagger = Duration(milliseconds: 30);
+  static const entranceRows = 4;
+
+  static const pressedScale = 0.97;
+  static const overlayScale = 0.95;
+
+  /// Later rows enter together so long lists don't keep users waiting.
+  static Duration staggerFor(int index) =>
+      stagger * index.clamp(0, entranceRows - 1);
 
   static const enter = Curves.easeOut;
   static const move = Curves.easeInOut;
@@ -24,43 +35,68 @@ class AppMotion {
 
   /// True when the OS asks for reduced motion.
   static bool reduced(BuildContext context) =>
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   /// Returns [d], or zero when reduced motion is on.
   static Duration of(BuildContext context, Duration d) =>
       reduced(context) ? Duration.zero : d;
+
+  static AnimationStyle overlayStyle(BuildContext context) => reduced(context)
+      ? AnimationStyle.noAnimation
+      : AnimationStyle(duration: slow, reverseDuration: exitOf(slow));
 }
 
-/// Pushes a screen with the app's page transition.
-///
-/// iOS keeps the native transition so the swipe-back gesture works. Other
-/// platforms fade the page in while it rises slightly. With reduced motion the
-/// page only fades.
+/// Shared images follow the user's back gesture as well as ordinary pops.
+class AppHero extends StatelessWidget {
+  const AppHero({super.key, required this.tag, required this.child});
+
+  final Object tag;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return HeroMode(
+      enabled: !AppMotion.reduced(context),
+      child: Hero(tag: tag, transitionOnUserGestures: true, child: child),
+    );
+  }
+}
+
+/// Keep Cupertino's edge gesture even when automatic transitions are instant.
+class _ReducedCupertinoRoute<T> extends CupertinoPageRoute<T> {
+  _ReducedCupertinoRoute({required super.builder});
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+}
+
+/// Pushes a native iOS route or a short fade and lift on other platforms.
 Future<T?> pushScreen<T>(BuildContext context, Widget screen) {
   final navigator = Navigator.of(context);
-  if (Theme.of(context).platform == TargetPlatform.iOS) {
-    return navigator.push<T>(CupertinoPageRoute<T>(builder: (_) => screen));
-  }
   final reduced = AppMotion.reduced(context);
+  if (Theme.of(context).platform == TargetPlatform.iOS) {
+    return navigator.push<T>(
+      reduced
+          ? _ReducedCupertinoRoute<T>(builder: (_) => screen)
+          : CupertinoPageRoute<T>(builder: (_) => screen),
+    );
+  }
+  final duration = reduced ? Duration.zero : AppMotion.standard;
   return navigator.push<T>(
     PageRouteBuilder<T>(
-      transitionDuration: AppMotion.slow,
-      reverseTransitionDuration: AppMotion.exitOf(AppMotion.slow),
+      transitionDuration: duration,
+      reverseTransitionDuration: AppMotion.exitOf(duration),
       pageBuilder: (_, _, _) => screen,
       transitionsBuilder: (_, animation, _, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: AppMotion.enter,
-          reverseCurve: AppMotion.leave,
-        );
-        final fade = FadeTransition(opacity: curved, child: child);
-        if (reduced) return fade;
+        if (reduced) return child;
+        // Retrace the same curve when a push is interrupted by a pop.
+        final progress = animation.drive(CurveTween(curve: AppMotion.enter));
         return SlideTransition(
           position: Tween(
-            begin: const Offset(0, 0.03),
+            begin: const Offset(0, 0.02),
             end: Offset.zero,
-          ).animate(curved),
-          child: fade,
+          ).animate(progress),
+          child: FadeTransition(opacity: progress, child: child),
         );
       },
     ),
