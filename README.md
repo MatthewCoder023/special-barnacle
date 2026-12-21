@@ -4,7 +4,7 @@ A community-centered information system for electric vehicle owner communities i
 
 Requirements come from the approved EVyahe proposal: six modules (M1 to M6) and features F1 to F32. A read-only copy for developers is kept outside this repository in `~/Desktop/EVyahe Thesis/Proposal Reference/EVyahe-Proposal.md`. The app runs on a Supabase backend, or on bundled sample data when started without backend settings. Maps, place search and road routing use Mapbox, limited to Luzon (setup: `docs/mapbox-setup.md`).
 
-Developer docs are in `docs/`: `codebase-assessment.md` (feature status against F1 to F32 and the prioritized roadmap) and `ui-rules.md` (motion and interaction rules). Design references (screenshots and icon sources) are in `../design-references/`.
+Developer docs are in `docs/`: `system-documentation.md` (how the whole system works, as reviewed on 5 December 2026, with review findings), `mapbox-setup.md` (Mapbox tokens, limits and pricing), `codebase-assessment.md` (feature status against F1 to F32 and the prioritized roadmap) and `ui-rules.md` (motion and interaction rules). Design references (screenshots and icon sources) are in `../design-references/`.
 
 ## Run
 
@@ -129,7 +129,7 @@ The app runs in one of two modes, chosen at build time:
 - **Sample data** (default): no backend, a sample account picker, data resets on restart.
 - **Supabase**: email sign-in and registration, records loaded from the database, every action saved to it.
 
-The project `evyahe` (Singapore region) already has the eight migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
+The project `evyahe` (Singapore region) already has the nine migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
 
 1. Create a project at supabase.com, or get access to the existing one.
 2. In the SQL editor, run these files in order (skip if using the existing project):
@@ -141,6 +141,7 @@ The project `evyahe` (Singapore region) already has the eight migrations, the se
    - `supabase/migrations/20261120000006_privacy_rules.sql` (private membership lists, secret ballots and private RSVPs; see below)
    - `supabase/migrations/20261130000007_server_notifications_and_guards.sql` (notifications created by database triggers, ballot validation, RSVP and vote guards, event capacity)
    - `supabase/migrations/20261130000008_api_usage.sql` (usage log for the per-user routing limit), then deploy `supabase/functions/mapbox-directions` and set its `MAPBOX_SERVER_TOKEN` secret (see `docs/mapbox-setup.md`)
+   - `supabase/migrations/20261205000009_report_status_on_insert.sql` (new content reports start as open, or escalated for reviews)
    - `supabase/seed.sql` (sample vehicles, stations, providers and reference data)
 3. Copy `supabase.example.json` to `supabase.json` and fill in the project URL and publishable key from Project Settings > API. `supabase.json` is ignored by git.
 4. Run the app with the settings:
@@ -156,6 +157,8 @@ The project `evyahe` (Singapore region) already has the eight migrations, the se
    ```
 
 Supabase asks new users to confirm their email by default. For development you can turn that off under Authentication > Sign In / Providers > Email.
+
+Passwords: the app asks for at least 8 characters with letters and digits for new passwords (`isStrongPassword`). Set the same rule on the server under Authentication > Sign In / Providers > Email > Password requirements (minimum length 8, "Letters and digits"), so it holds for any client. Leaked-password protection (HaveIBeenPwned) needs the Supabase Pro plan; the project is on the Free plan.
 
 How it fits together:
 
@@ -176,7 +179,7 @@ Known limits of this first version:
 
 - Notifications are created by database triggers from the action that causes them; users cannot write notifications for each other. The app adds them locally only in sample-data mode.
 - Ballots are validated against their poll, RSVPs and votes cannot be moved to another event or poll, and event capacity is enforced in the database.
-- All visible records load at once (PostgREST returns at most 1,000 rows per table by default). Fine at test scale; paginate before the tables grow.
+- All visible records load at sign-in, each table fetched in pages of 1,000 rows in key order so none is cut off at the API's row limit (`SupabaseStore._rows`). Status reports load for the last 90 days only; notifications (newest 200), the audit log (newest 500) and news (newest 300) load only their newest rows. The 60-second station refresh fetches only check-ins and reports newer than the last one seen. Loading everything is fine at test scale; move to on-demand loading before communities grow large.
 - Privacy preferences (hide my vehicle, hide my name on station reports) are applied by the app. Profiles stay readable to every signed-in user at the database level, so a determined user could still read them.
 - Profile photos go to the public `avatars` bucket (2 MB, images only). Each user can write only inside a folder named after their own id; anyone with the link can view a photo.
 - Changing the password asks for the current one and signs in with it first, then sets the new one.

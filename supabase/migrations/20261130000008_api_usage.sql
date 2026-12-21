@@ -13,6 +13,10 @@ create index api_usage_user_kind_time on public.api_usage (user_id, kind, create
 alter table public.api_usage enable row level security;
 revoke all on public.api_usage from anon, authenticated;
 
+-- The cleanup job needs pg_cron. It is normally already on (the news
+-- schedule enables it), but this makes the migration work on its own.
+create extension if not exists pg_cron with schema pg_catalog;
+
 -- Rows older than a day are no longer needed for the hourly limit.
 create or replace function public.prune_api_usage() returns void
 language sql security definer set search_path = '' as $$

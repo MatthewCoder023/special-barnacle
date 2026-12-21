@@ -5,7 +5,8 @@
 // distance, traffic-aware time, the road geometry and turn instructions for
 // each. It runs on the server so the routing token never ships in the app,
 // only signed-in users can call it, and each user has an hourly limit that
-// keeps the account inside the Directions free tier.
+// keeps the account inside the Directions free tier. Requests that never
+// reached Mapbox, or failed on Mapbox's side, are not counted.
 //
 // Secret: MAPBOX_SERVER_TOKEN (a Mapbox token used only here).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -49,7 +50,12 @@ type Route = {
   steps: Step[];
 };
 
-async function directions(coords: Coord[], token: string): Promise<Route | { error: string }> {
+type Result = { route: Route | { error: string }; counted: boolean };
+
+// `counted` is false only when Mapbox never handled the request (network
+// failure or a Mapbox server error), so outages do not use up a user's
+// hourly limit while every request Mapbox processed still counts.
+async function directions(coords: Coord[], token: string): Promise<Result> {
   const path = coords.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";");
   const params = new URLSearchParams({
     geometries: "polyline6",
@@ -64,19 +70,24 @@ async function directions(coords: Coord[], token: string): Promise<Route | { err
       `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${path}?${params}`,
     );
   } catch {
-    return { error: "Could not reach the routing service." };
+    return { route: { error: "Could not reach the routing service." }, counted: false };
   }
   if (!res.ok) {
     // Do not echo Mapbox's reply: it can contain the request URL.
     return {
-      error: res.status === 422
-        ? "No road route between these points."
-        : `Routing failed (${res.status}).`,
+      route: {
+        error: res.status === 422
+          ? "No road route between these points."
+          : `Routing failed (${res.status}).`,
+      },
+      counted: res.status < 500,
     };
   }
   const data = await res.json();
   const route = data.routes?.[0];
-  if (data.code !== "Ok" || !route) return { error: "No road route between these points." };
+  if (data.code !== "Ok" || !route) {
+    return { route: { error: "No road route between these points." }, counted: true };
+  }
 
   const steps: Step[] = [];
   let meters = 0;
@@ -92,14 +103,17 @@ async function directions(coords: Coord[], token: string): Promise<Route | { err
     }
   }
   return {
-    km: route.distance / 1000,
-    minutes: route.duration / 60,
-    legs: (route.legs ?? []).map((l: { distance: number; duration: number }) => ({
-      km: l.distance / 1000,
-      minutes: l.duration / 60,
-    })),
-    geometry: route.geometry,
-    steps,
+    counted: true,
+    route: {
+      km: route.distance / 1000,
+      minutes: route.duration / 60,
+      legs: (route.legs ?? []).map((l: { distance: number; duration: number }) => ({
+        km: l.distance / 1000,
+        minutes: l.duration / 60,
+      })),
+      geometry: route.geometry,
+      steps,
+    },
   };
 }
 
@@ -147,12 +161,18 @@ Deno.serve(async (req) => {
   if ((count ?? 0) + routes.length > HOURLY_LIMIT) {
     return reply({ error: "Route limit reached. Try again later." }, 429);
   }
-  await admin.from("api_usage").insert(
-    routes.map(() => ({ user_id: user.id, kind: "directions" })),
-  );
 
   const results = await Promise.all(
     (routes as Coord[][]).map((r) => directions(r, token)),
   );
-  return reply({ routes: results });
+
+  // Requests Mapbox handled count toward the limit; network failures and
+  // Mapbox server errors do not.
+  const counted = results.filter((r) => r.counted).length;
+  if (counted > 0) {
+    await admin.from("api_usage").insert(
+      Array.from({ length: counted }, () => ({ user_id: user.id, kind: "directions" })),
+    );
+  }
+  return reply({ routes: results.map((r) => r.route) });
 });
