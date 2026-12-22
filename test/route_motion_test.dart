@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:evyahe/core/theme/app_motion.dart';
+import 'package:evyahe/core/utils/format.dart';
 import 'package:evyahe/core/widgets/basics.dart';
 import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/seed_data.dart';
@@ -21,6 +22,8 @@ RouteOption _option(
   String label, {
   bool estimated = true,
   bool feasible = true,
+  List<RouteStep> steps = const [],
+  List<ChargingStop> stops = const [],
 }) => RouteOption(
   label: label,
   points: const [_origin, _destination],
@@ -28,6 +31,8 @@ RouteOption _option(
   driveMinutes: 15,
   feasible: feasible,
   estimated: estimated,
+  steps: steps,
+  stops: stops,
   batteryOnArrival: feasible ? 50 : 0,
 );
 
@@ -108,17 +113,22 @@ Future<_State> _setup(WidgetTester tester) async {
 
 EvMapView _map(WidgetTester tester) => tester.widget(find.byType(EvMapView));
 
+Finder _cue(String name) => find.byWidgetPredicate(
+  (widget) => widget is AppIcon && widget.name == name && widget.size == 22,
+);
+
 Future<void> _preview(
   WidgetTester tester,
   _State state, {
   bool reduced = false,
   bool live = false,
+  List<RouteStep> steps = const [],
 }) async {
   if (live) state.position(_origin.lng);
   state.requestRoute(_destination);
   await tester.pumpWidget(_app(state, reduced: reduced));
   state.routeService.requests.single.complete([
-    _option('Direct', estimated: !live),
+    _option('Direct', estimated: !live, steps: steps),
   ]);
   await tester.pumpAndSettle();
 }
@@ -127,6 +137,139 @@ void main() {
   const mobile = TargetPlatformVariant({
     TargetPlatform.android,
     TargetPlatform.iOS,
+  });
+
+  test('navigation distances use meters below 1 km and keep longer units', () {
+    expect(navigationDistance(0), '0 m');
+    expect(navigationDistance(0.0003), '<1 m');
+    expect(navigationDistance(0.04), '40 m');
+    expect(navigationDistance(0.15), '150 m');
+    expect(navigationDistance(0.999), '999 m');
+    expect(navigationDistance(0.9999), '1.0 km');
+    expect(navigationDistance(1), '1.0 km');
+    expect(navigationDistance(12.7), '13 km');
+  });
+
+  testWidgets('map options stay visible and actionable at the left edge', (
+    tester,
+  ) async {
+    final state = await _setup(tester);
+    tester.view.physicalSize = const Size(375, 812);
+    await tester.pumpWidget(_app(state));
+    await tester.tap(find.bySemanticsLabel('Map options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Station list').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Show all stations'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Map options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Compatible stations only').hitTestable(), findsOneWidget);
+    await tester.tapAt(const Offset(360, 410));
+    await tester.pumpAndSettle();
+    expect(find.text('Station list'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: mobile);
+
+  testWidgets(
+    'navigation follows each maneuver and shows meters up to arrival',
+    (tester) async {
+      final state = await _setup(tester);
+      const turns = {
+        'left': Icons.turn_left_rounded,
+        'right': Icons.turn_right_rounded,
+        'slight left': Icons.turn_slight_left_rounded,
+        'slight right': Icons.turn_slight_right_rounded,
+        'sharp left': Icons.turn_sharp_left_rounded,
+        'sharp right': Icons.turn_sharp_right_rounded,
+        'straight': Icons.straight_rounded,
+        'uturn': Icons.u_turn_left_rounded,
+      };
+      await _preview(
+        tester,
+        state,
+        live: true,
+        reduced: true,
+        steps: [
+          for (final (i, modifier) in turns.keys.indexed)
+            RouteStep(
+              text: modifier,
+              atKm: i * 0.1 + 0.04,
+              type: 'turn',
+              modifier: modifier,
+            ),
+          const RouteStep(text: 'Continue', atKm: 1.2),
+          const RouteStep(
+            text: 'Destination',
+            atKm: 5,
+            type: 'arrive',
+            modifier: 'left',
+          ),
+        ],
+      );
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      for (final (i, turn) in turns.entries.indexed) {
+        state.position(_origin.lng + i * 0.001);
+        await tester.pump();
+        expect(find.text('40 m · ${turn.key}'), findsOneWidget);
+        expect(find.byIcon(turn.value), findsOneWidget);
+      }
+      state.position(121.008);
+      await tester.pump();
+      expect(find.text('400 m · Continue'), findsOneWidget);
+      expect(find.byIcon(Icons.u_turn_left_rounded), findsNothing);
+      expect(_cue('map'), findsOneWidget);
+      state.position(121.0496);
+      await tester.pump();
+      expect(find.text('40 m · Destination'), findsOneWidget);
+      expect(find.text('40 m'), findsOneWidget);
+      expect(find.byIcon(Icons.turn_left_rounded), findsNothing);
+      expect(_cue('flag'), findsOneWidget);
+      state.position(_destination.lng);
+      await tester.pump();
+      expect(find.text('You have arrived'), findsOneWidget);
+      expect(_cue('check'), findsOneWidget);
+      expect(find.text('0 m'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: mobile,
+  );
+
+  testWidgets('a turn before a charger takes priority until the stop is next', (
+    tester,
+  ) async {
+    final state = await _setup(tester);
+    state.position(_origin.lng);
+    state.requestRoute(_destination);
+    await tester.pumpWidget(_app(state));
+    state.routeService.requests.single.complete([
+      _option(
+        'Via charger',
+        estimated: false,
+        steps: const [
+          RouteStep(text: 'Turn left', atKm: 0.04, modifier: 'left'),
+        ],
+        stops: [
+          ChargingStop(
+            station: state.stations.first,
+            kmFromPrevious: 0.25,
+            arriveBattery: 30,
+            chargeToPct: 80,
+            chargeMinutes: 20,
+          ),
+        ],
+      ),
+    ]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.turn_left_rounded), findsOneWidget);
+    expect(find.textContaining('Charging stop in 250 m'), findsOneWidget);
+    state.position(121.001);
+    await tester.pumpAndSettle();
+    expect(find.text('Charging stop in 150 m'), findsOneWidget);
+    expect(_cue('charging'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -196,6 +339,41 @@ void main() {
     variant: mobile,
   );
 
+  testWidgets('iOS Reduce Motion alone pauses and resumes a simulated drive', (
+    tester,
+  ) async {
+    final dispatcher = tester.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      reduceMotion: true,
+    );
+    final state = await _setup(tester);
+    await _preview(tester, state);
+    await tester.tap(find.text('Start'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(_map(tester).progress, 0);
+
+    dispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    final progress = _map(tester).progress!;
+    expect(progress, greaterThan(0));
+
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      reduceMotion: true,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 30));
+    expect(_map(tester).progress, progress);
+    await tester.tap(find.text('End route'));
+    await tester.pumpAndSettle();
+    expect(_map(tester).progress, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
   testWidgets(
     'live progress follows GPS immediately even with reduced motion',
     (tester) async {
@@ -241,6 +419,80 @@ void main() {
       expect(_map(tester).progress, isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
+  );
+
+  testWidgets(
+    'route results fit the final panel and Start works during expansion',
+    (tester) async {
+      final state = await _setup(tester);
+      state.requestRoute(_destination);
+      await tester.pumpWidget(_app(state));
+      await tester.pump();
+      // Settle the panel without waiting for the indeterminate spinner.
+      await tester.pump(AppMotion.slow);
+      await tester.pump();
+      final loading = _map(tester).bottomInset;
+      final map = tester.state<EvMapViewState>(find.byType(EvMapView));
+      final clear = find.bySemanticsLabel('Clear route');
+      final button = tester.element(clear);
+      final initialY = tester.getCenter(clear).dy;
+      state.routeService.requests.single.complete([_option('Direct')]);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final target = _map(tester).bottomInset;
+      expect(target, greaterThan(loading));
+      expect(tester.element(clear.hitTestable()), same(button));
+      expect(
+        initialY - tester.getCenter(clear).dy,
+        inExclusiveRange(0, target - loading),
+      );
+      expect(find.text('Finding routes'), findsOneWidget);
+      expect(find.semantics.byLabel('Finding routes'), findsNothing);
+      expect(find.text('Start').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Start'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(_map(tester).progress, isNotNull);
+      expect(find.text('Start').hitTestable(), findsNothing);
+      expect(find.text('End route').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('End route'));
+      await tester.pumpAndSettle();
+      expect(_map(tester).bottomInset, closeTo(target, 0.5));
+      expect(find.text('Start'), findsOneWidget);
+      expect(find.text('Finding routes'), findsNothing);
+      expect(tester.state<EvMapViewState>(find.byType(EvMapView)), same(map));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: mobile,
+  );
+
+  testWidgets(
+    'panning during loading overrides the pending automatic camera fit',
+    (tester) async {
+      final state = await _setup(tester);
+      state.requestRoute(_destination);
+      await tester.pumpWidget(_app(state, reduced: true));
+      await tester.pumpAndSettle();
+      double x() => tester.getCenter(find.bySemanticsLabel('Your position')).dx;
+      final initial = x();
+      await tester.dragFrom(const Offset(160, 260), const Offset(100, 0));
+      await tester.pumpAndSettle();
+      final panned = x();
+      expect(panned, greaterThan(initial));
+      state.routeService.requests.single.complete([
+        _option('Direct'),
+        _option('Alternative'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(x(), closeTo(panned, 0.1));
+      await tester.tap(find.text('Alternative'));
+      await tester.pumpAndSettle();
+      expect(x(), lessThan(initial));
+      expect(_map(tester).selectedRoute, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: mobile,
   );
 
   testWidgets(

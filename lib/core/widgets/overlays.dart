@@ -72,33 +72,53 @@ class _MenuRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    final screen = MediaQuery.sizeOf(context);
-    final openUp = anchor.bottom + 56.0 * items.length + 24 > screen.height;
-    final right = (screen.width - anchor.right)
-        .clamp(12.0, screen.width)
-        .toDouble();
+    final media = MediaQuery.of(context);
+    final insets = media.padding + media.viewInsets + const EdgeInsets.all(12);
+    final bounds = insets.deflateRect(Offset.zero & media.size);
+    if (bounds.isEmpty) return const SizedBox.shrink();
+
+    // Grow toward the roomier side, leaving space for the widest menu.
+    const maxWidth = 260.0;
+    final width = clampDouble(bounds.width, 0, maxWidth);
+    final openRight = anchor.center.dx < bounds.center.dx;
+    final left = width == bounds.width
+        ? bounds.left
+        : clampDouble(
+            openRight ? anchor.left : anchor.right - width,
+            bounds.left,
+            bounds.right - width,
+          );
+    final above = clampDouble(anchor.top - 6, bounds.top, bounds.bottom);
+    final below = clampDouble(anchor.bottom + 6, bounds.top, bounds.bottom);
+    final roomBelow = bounds.bottom - below;
+    final openUp =
+        roomBelow < 56 * items.length + 12 && above - bounds.top > roomBelow;
+    final origin = Alignment(openRight ? -1 : 1, openUp ? 1 : -1);
     final menu = Glass(
       radius: 20,
       opacity: 0.78,
       child: Material(
         type: MaterialType.transparency,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 190, maxWidth: 260),
+          constraints: const BoxConstraints(minWidth: 190, maxWidth: maxWidth),
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: IntrinsicWidth(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < items.length; i++)
-                  _MenuRow<T>(
-                    item: items[i],
-                    animation: animation,
-                    start:
-                        AppMotion.staggerFor(i).inMilliseconds /
-                        AppMotion.menu.inMilliseconds,
-                  ),
-              ],
+          child: SingleChildScrollView(
+            primary: false,
+            child: IntrinsicWidth(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    _MenuRow<T>(
+                      item: items[i],
+                      animation: animation,
+                      start:
+                          AppMotion.staggerFor(i).inMilliseconds /
+                          AppMotion.menu.inMilliseconds,
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -108,13 +128,17 @@ class _MenuRoute<T> extends PopupRoute<T> {
     return Stack(
       children: [
         Positioned(
-          right: right,
-          top: openUp ? null : anchor.bottom + 6,
-          bottom: openUp ? screen.height - anchor.top + 6 : null,
-          child: _OverlayTransition(
-            animation: animation,
-            origin: openUp ? Alignment.bottomRight : Alignment.topRight,
-            child: menu,
+          left: left,
+          width: width,
+          top: openUp ? bounds.top : below,
+          bottom: media.size.height - (openUp ? above : bounds.bottom),
+          child: Align(
+            alignment: origin,
+            child: _OverlayTransition(
+              animation: animation,
+              origin: origin,
+              child: menu,
+            ),
           ),
         ),
       ],

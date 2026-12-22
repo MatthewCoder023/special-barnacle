@@ -1015,12 +1015,17 @@ class AppValueTransition extends StatefulWidget {
     required this.child,
     this.alignment = Alignment.center,
     this.duration = AppMotion.standard,
+    this.useIncomingHeight = false,
   });
 
   final Object value;
   final Widget child;
   final Alignment alignment;
   final Duration duration;
+
+  /// Let a surrounding AnimatedSize start shrinking as soon as the new
+  /// content arrives, even while a taller outgoing panel is fading away.
+  final bool useIncomingHeight;
 
   @override
   State<AppValueTransition> createState() => _AppValueTransitionState();
@@ -1067,16 +1072,21 @@ class _AppValueTransitionState extends State<AppValueTransition> {
         };
         return Stack(
           alignment: widget.alignment,
+          clipBehavior: widget.useIncomingHeight ? Clip.none : Clip.hardEdge,
           children: [
             for (final entry in panels.values)
-              IgnorePointer(
+              Positioned(
                 key: entry.key,
-                ignoring: entry != current,
-                child: ExcludeFocus(
-                  excluding: entry != current,
-                  child: ExcludeSemantics(
+                left: widget.useIncomingHeight && entry != current ? 0 : null,
+                right: widget.useIncomingHeight && entry != current ? 0 : null,
+                child: IgnorePointer(
+                  ignoring: entry != current,
+                  child: ExcludeFocus(
                     excluding: entry != current,
-                    child: HeroMode(enabled: entry == current, child: entry),
+                    child: ExcludeSemantics(
+                      excluding: entry != current,
+                      child: HeroMode(enabled: entry == current, child: entry),
+                    ),
                   ),
                 ),
               ),

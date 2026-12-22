@@ -65,6 +65,15 @@ String peso(num value) {
 String km(double value) =>
     '${value < 10 ? value.toStringAsFixed(1) : value.round()} km';
 
+/// Keep short distances readable without rounding a pending turn to zero.
+String navigationDistance(double kilometers) {
+  if (kilometers <= 0) return '0 m';
+  if (kilometers >= 1) return km(kilometers);
+  final meters = (kilometers * 1000).round();
+  if (meters == 1000) return km(1);
+  return meters == 0 ? '<1 m' : '$meters m';
+}
+
 String minutes(double value) {
   final m = value.round();
   if (m < 60) return '$m min';

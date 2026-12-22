@@ -1,5 +1,6 @@
 import 'package:evyahe/core/theme/app_motion.dart';
 import 'package:evyahe/core/widgets/basics.dart';
+import 'package:evyahe/core/widgets/glass.dart';
 import 'package:evyahe/core/widgets/overlays.dart';
 import 'package:evyahe/features/shared/shared_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -232,6 +233,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Try again'), findsNothing);
   });
+
+  testWidgets(
+    'edge menus stay inside safe bounds and scroll above the keyboard',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.padding = const FakeViewPadding(left: 40, top: 24, right: 30);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewInsets);
+      for (final alignment in [Alignment.topLeft, Alignment.bottomRight]) {
+        await tester.pumpWidget(
+          _app(Align(alignment: alignment, child: const Text('Trigger'))),
+        );
+        final menu = showAppMenu(tester.element(find.text('Trigger')), [
+          for (var i = 0; i < 10; i++)
+            AppMenuItem(i, 'A longer menu option $i'),
+        ]);
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(find.byType(Glass));
+        expect(rect.left, greaterThanOrEqualTo(40));
+        expect(rect.right, lessThanOrEqualTo(290));
+        expect(rect.top, greaterThanOrEqualTo(24));
+        expect(rect.bottom, lessThanOrEqualTo(300));
+        final last = find.text('A longer menu option 9');
+        await tester.ensureVisible(last);
+        await tester.pumpAndSettle();
+        await tester.tap(last);
+        await tester.pumpAndSettle();
+        expect(await menu, 9);
+      }
+    },
+    variant: mobile,
+  );
 
   testWidgets(
     'reduced motion opens menus and sheets immediately and preserves dismissal',

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter_svg/flutter_svg.dart';
 
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
@@ -12,6 +13,7 @@ import '../../core/config/mapbox_config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/basics.dart';
+import '../../core/widgets/glass.dart';
 import '../../data/models.dart';
 import 'ev_map.dart';
 
@@ -50,12 +52,25 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   /// the map only needs about fifteen updates a second.
   Timer? _syncTimer;
   bool _syncing = false;
+  bool _routeSyncPending = false;
   bool _layersDirty = true;
 
   bool _cameraReady = false;
   VoidCallback? _pendingCamera;
   int _cameraRevision = 0;
   bool _reduced = false;
+  Timer? _cameraMotion;
+
+  void _interruptCamera() {
+    _pendingCamera = null;
+    _cameraRevision++;
+    if (_cameraMotion?.isActive ?? false) {
+      _cameraMotion!.cancel();
+      _map?.cancelCameraAnimation().catchError((Object e) {
+        debugPrint('EVYAHE map (cancel camera): $e');
+      });
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -79,17 +94,28 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     // and the entire road geometry again for each position update.
     final old = oldWidget.config;
     final next = widget.config;
-    if (old.markers != next.markers ||
-        old.routes != next.routes ||
-        old.selectedRoute != next.selectedRoute) {
-      _layersDirty = true;
+    final routeChanged =
+        old.selectedRoute != next.selectedRoute ||
+        !listEquals(old.routes, next.routes);
+    if (old.markers != next.markers || routeChanged) _layersDirty = true;
+    // Draw a new route alongside the camera move. Only continuous position
+    // changes should wait behind the simulation throttle.
+    if (routeChanged || (old.progress == null) != (next.progress == null)) {
+      _syncTimer?.cancel();
+      if (_syncing) {
+        _routeSyncPending = true;
+      } else {
+        unawaited(_sync());
+      }
+    } else {
+      _scheduleSync();
     }
-    _scheduleSync();
   }
 
   @override
   void dispose() {
     _syncTimer?.cancel();
+    _cameraMotion?.cancel();
     super.dispose();
   }
 
@@ -151,7 +177,11 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   static double _sinh(double x) => (math.exp(x) - math.exp(-x)) / 2;
 
   Future<void> _move(mb.MapboxMap map, mb.CameraOptions camera) {
+    _cameraMotion?.cancel();
     if (_reduced) return map.setCamera(camera);
+    // The native call returns when easing starts. Limit gesture cancellation
+    // to our own move so later Mapbox zoom and pan gestures run normally.
+    _cameraMotion = Timer(AppMotion.slow, () => _cameraMotion = null);
     return map.easeTo(
       camera,
       mb.MapAnimationOptions(duration: AppMotion.slow.inMilliseconds),
@@ -423,6 +453,10 @@ class MapboxEvMapState extends State<MapboxEvMap> {
       if (mounted) await _syncPosition();
     } finally {
       _syncing = false;
+      if (_routeSyncPending && mounted) {
+        _routeSyncPending = false;
+        unawaited(_sync());
+      }
     }
   }
 
@@ -824,24 +858,93 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     ];
   }
 
-  // Keep the platform view configuration stable across driver updates.
-  late final _mapWidget = mb.MapWidget(
+  Widget _buildMap(VoidCallback? onLoaded) => mb.MapWidget(
     key: const ValueKey('evyahe-mapbox'),
     styleUri: mb.MapboxStyles.STANDARD,
+    // Android's SurfaceView can show black through the tab crossfade
+    // before Flutter paints the cover. TextureView composes with that fade.
+    textureView: defaultTargetPlatform == TargetPlatform.android ? true : null,
     onMapCreated: _onMapCreated,
     onStyleLoadedListener: _onStyleLoaded,
+    onMapLoadedListener: onLoaded == null ? null : (_) => onLoaded(),
     onMapLoadErrorListener: _onLoadError,
   );
+
+  // Keep the platform view configuration stable across driver updates.
+  late final _mapWidget = defaultTargetPlatform == TargetPlatform.android
+      ? AndroidMapStartup(buildMap: _buildMap)
+      : _buildMap(null);
 
   @override
   Widget build(BuildContext context) {
     _viewSize = MediaQuery.sizeOf(context);
     return Listener(
-      onPointerDown: (_) {
-        _pendingCamera = null;
-        _cameraRevision++;
-      },
+      onPointerDown: (_) => _interruptCamera(),
       child: _mapWidget,
     );
   }
+}
+
+/// The Android surface can be black or empty before the first tiles render.
+/// Keep it painting under the cover so Mapbox can finish loading.
+class AndroidMapStartup extends StatefulWidget {
+  const AndroidMapStartup({super.key, required this.buildMap});
+
+  final Widget Function(VoidCallback onLoaded) buildMap;
+
+  @override
+  State<AndroidMapStartup> createState() => _AndroidMapStartupState();
+}
+
+class _AndroidMapStartupState extends State<AndroidMapStartup> {
+  late final _map = widget.buildMap(_reveal);
+  bool _ready = false;
+  Timer? _timeout;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The shell mounts Route before it becomes visible. A missing tile can
+    // prevent MapLoaded, so allow a partially loaded map after a bounded wait.
+    if (!_ready && TickerMode.valuesOf(context).enabled) {
+      _timeout ??= Timer(const Duration(seconds: 4), _reveal);
+    } else {
+      _timeout?.cancel();
+      _timeout = null;
+    }
+  }
+
+  void _reveal() {
+    if (!mounted || _ready) return;
+    _timeout?.cancel();
+    setState(() => _ready = true);
+  }
+
+  @override
+  void dispose() {
+    _timeout?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      _map,
+      IgnorePointer(
+        child: AppValueTransition(
+          value: _ready,
+          duration: AppMotion.fast,
+          child: _ready
+              ? const SizedBox.expand()
+              : const AppBackdrop(
+                  child: Align(
+                    alignment: Alignment(0, -0.3),
+                    child: AppLoadingIndicator(label: 'Loading map…'),
+                  ),
+                ),
+        ),
+      ),
+    ],
+  );
 }

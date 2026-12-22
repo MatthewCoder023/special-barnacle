@@ -60,6 +60,84 @@ void main() {
   });
 
   testWidgets(
+    'tab fades reverse continuously and finish immediately on reduced motion',
+    (tester) async {
+      final state = await _openShell(tester);
+      double opacity(String tab) => tester
+          .widget<FadeTransition>(
+            find
+                .descendant(
+                  of: find.byKey(ValueKey(tab)),
+                  matching: find.byType(FadeTransition),
+                )
+                .first,
+          )
+          .opacity
+          .value;
+      final map = tester.element(find.byType(RouteScreen));
+      await tester.tap(_tab('Route'));
+      await tester.pump();
+      await tester.pump(AppMotion.standard ~/ 2);
+      final home = opacity('Home');
+      final route = opacity('Route');
+      expect(home, inExclusiveRange(0, 0.3));
+      expect(route, closeTo(0.5, 0.01));
+      await tester.tap(_tab('Home'));
+      await tester.pump();
+      expect(opacity('Home'), closeTo(home, 0.001));
+      expect(opacity('Route'), closeTo(route, 0.001));
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(opacity('Home'), greaterThan(home));
+      expect(opacity('Route'), lessThan(route));
+      await tester.pumpWidget(
+        ChangeNotifierProvider(
+          create: (_) => state,
+          child: _app(const AppShell(), reduced: true),
+        ),
+      );
+      expect(opacity('Home'), 1);
+      expect(opacity('Route'), 0);
+      expect(tester.element(find.byType(RouteScreen)), same(map));
+      await _closeShell(tester);
+    },
+    variant: mobile,
+  );
+
+  testWidgets(
+    'iOS Reduce Motion settles a tab fade without disabling gestures',
+    (tester) async {
+      final dispatcher = tester.platformDispatcher;
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      await _openShell(tester);
+      final route = tester.element(find.byType(RouteScreen));
+      final opacity = tester
+          .widget<FadeTransition>(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey('Route')),
+                  matching: find.byType(FadeTransition),
+                )
+                .first,
+          )
+          .opacity;
+      await tester.tap(_tab('Route'));
+      await tester.pump();
+      await tester.pump(AppMotion.standard ~/ 2);
+      expect(opacity.value, closeTo(0.5, 0.01));
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(reduceMotion: true);
+      await tester.pump();
+      expect(opacity.value, 1);
+      await tester.tap(_tab('Home'));
+      await tester.pump();
+      expect(opacity.value, 0);
+      expect(tester.element(find.byType(RouteScreen)), same(route));
+      await _closeShell(tester);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'rapid switches keep the Home scroll position and mute hidden tabs',
     (tester) async {
       final state = await _openShell(tester);

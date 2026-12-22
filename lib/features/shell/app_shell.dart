@@ -127,7 +127,6 @@ class _AppShellState extends State<AppShell> {
         if (mounted) _select(routeTab);
       });
     }
-    final duration = AppMotion.of(context, AppMotion.standard);
     return Scaffold(
       extendBody: true,
       body: AppBackdrop(
@@ -139,10 +138,8 @@ class _AppShellState extends State<AppShell> {
               IgnorePointer(
                 key: ValueKey(tabs[i].$1.label),
                 ignoring: i != _index,
-                child: AnimatedOpacity(
-                  opacity: i == _index ? 1 : 0,
-                  duration: i == _index ? duration : AppMotion.exitOf(duration),
-                  curve: i == _index ? AppMotion.enter : AppMotion.leave,
+                child: _TabFade(
+                  selected: i == _index,
                   child: ExcludeSemantics(
                     excluding: i != _index,
                     child: ExcludeFocus(
@@ -168,6 +165,60 @@ class _AppShellState extends State<AppShell> {
       ),
     );
   }
+}
+
+/// Keep the same opacity curve in both directions so a quick reversal
+/// retraces the fade. The old screen clears before the indicator settles.
+class _TabFade extends StatefulWidget {
+  const _TabFade({required this.selected, required this.child});
+
+  final bool selected;
+  final Widget child;
+
+  @override
+  State<_TabFade> createState() => _TabFadeState();
+}
+
+class _TabFadeState extends State<_TabFade>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    value: widget.selected ? 1 : 0,
+    duration: AppMotion.standard,
+    reverseDuration: AppMotion.fast,
+  );
+  late final _opacity = _controller.drive(CurveTween(curve: AppMotion.move));
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduced(context);
+    if (_reduced) _controller.value = widget.selected ? 1 : 0;
+  }
+
+  @override
+  void didUpdateWidget(_TabFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected == oldWidget.selected) return;
+    if (_reduced) {
+      _controller.value = widget.selected ? 1 : 0;
+    } else if (widget.selected) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _opacity, child: widget.child);
 }
 
 /// Bottom padding for tab screens so content clears the floating tab bar.

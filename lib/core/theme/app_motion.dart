@@ -33,9 +33,10 @@ class AppMotion {
   static Duration exitOf(Duration entrance) =>
       Duration(milliseconds: (entrance.inMilliseconds * 0.8).round());
 
-  /// True when the OS asks for reduced motion.
+  /// iOS reports Reduce Motion separately from Android's Remove animations.
   static bool reduced(BuildContext context) =>
-      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+      (MediaQuery.maybeReduceMotionOf(context) ?? false);
 
   /// Returns [d], or zero when reduced motion is on.
   static Duration of(BuildContext context, Duration d) =>
