@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
+import '../../core/widgets/vehicle_artwork.dart';
 import '../../data/models.dart';
 import '../../data/seed_data.dart';
 import '../../domain/charging_rules.dart';
@@ -216,11 +217,7 @@ class StationDetailScreen extends StatelessWidget {
               ),
               if (active.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                for (final c in active)
-                  InfoRow(
-                    c.charging ? 'charging' : 'clock',
-                    '${state.stationName(c.userId)} checked in as ${c.charging ? 'charging' : 'waiting'} ${timeAgo(c.createdAt)}',
-                  ),
+                for (final c in active) _checkInRow(state, c),
               ],
               const SizedBox(height: 6),
               Text(
@@ -293,6 +290,31 @@ class StationDetailScreen extends StatelessWidget {
           target: ReviewTarget.station,
           targetId: s.id,
           tags: SeedData.stationTags,
+        ),
+      ],
+    );
+  }
+
+  Widget _checkInRow(AppState state, CheckIn checkIn) {
+    final info = InfoRow(
+      checkIn.charging ? 'charging' : 'clock',
+      '${state.stationName(checkIn.userId)} checked in as ${checkIn.charging ? 'charging' : 'waiting'} ${timeAgo(checkIn.createdAt)}',
+    );
+    if (!checkIn.charging || checkIn.userId != state.me.id) return info;
+
+    return Row(
+      children: [
+        Expanded(child: info),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 96,
+          child: VehicleArtwork(
+            vehicle: state.me.vehicle,
+            charging: (
+              percent: state.batteryPct.round(),
+              until: checkIn.createdAt.add(ChargingRules.checkInExpiry),
+            ),
+          ),
         ),
       ],
     );

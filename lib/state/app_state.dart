@@ -1337,6 +1337,24 @@ class AppState extends ChangeNotifier {
     now,
   ).where((c) => c.userId == me.id).firstOrNull;
 
+  /// The battery sheet has no station context. Check-ins are per station,
+  /// so use the most recent charging check-in belonging to this driver.
+  DateTime? get chargingUntil {
+    final userId = currentUser?.id;
+    if (userId == null) return null;
+    DateTime? latest;
+    for (final station in stations) {
+      for (final entry in station.checkIns) {
+        if (entry.userId != userId || !entry.charging) continue;
+        if (latest == null || entry.createdAt.isAfter(latest)) {
+          latest = entry.createdAt;
+        }
+      }
+    }
+    final end = latest?.add(ChargingRules.checkInExpiry);
+    return end != null && end.isAfter(now) ? end : null;
+  }
+
   void checkIn(Station s, {required bool charging}) {
     if (!canParticipate) return;
     s.checkIns.removeWhere((c) => c.userId == me.id);

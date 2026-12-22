@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:evyahe/core/theme/app_motion.dart';
 import 'package:evyahe/core/utils/format.dart';
 import 'package:evyahe/core/widgets/basics.dart';
+import 'package:evyahe/core/widgets/vehicle_artwork.dart';
 import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/seed_data.dart';
 import 'package:evyahe/domain/route_planner.dart';
@@ -548,6 +549,129 @@ void main() {
     variant: mobile,
   );
 
+  testWidgets(
+    'battery artwork follows the vehicle and keeps all sliders usable',
+    (tester) async {
+      final state = await _setup(tester);
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpWidget(_app(state));
+      await tester.pumpAndSettle();
+      final art = find.byType(VehicleArtwork);
+      expect(art, findsNothing);
+      await tester.tap(find.bySemanticsLabel(RegExp('Change battery level')));
+      await tester.pumpAndSettle();
+      expect(find.text('Battery level'), findsOneWidget);
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(3));
+      for (final name in [
+        'BYD Atto 3',
+        'Tesla Model 3',
+        'BYD Sealion 6 DM-i',
+        'Nissan Leaf',
+      ]) {
+        final vehicle = state.vehicleCatalog.singleWhere((v) => v.name == name);
+        state.setVehicle(vehicle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<VehicleArtwork>(art).vehicle, vehicle);
+        expect(find.text(name), findsOneWidget);
+        expect(
+          find.textContaining('km electric'),
+          vehicle.hasEngine ? findsOneWidget : findsNothing,
+        );
+        expect(
+          tester.getBottomLeft(art).dy,
+          lessThanOrEqualTo(tester.getTopLeft(sliders.first).dy),
+        );
+      }
+      final before = state.batteryPct;
+      final frame = tester.getRect(art);
+      await tester.drag(sliders.first, const Offset(80, 0));
+      await tester.pumpAndSettle();
+      expect(state.batteryPct, greaterThan(before));
+      expect(tester.getRect(art), frame);
+      expect(tester.widget<Slider>(sliders.at(1)).value, state.me.reservePct);
+      expect(tester.widget<Slider>(sliders.last).value, state.me.chargeToPct);
+      await tester.tap(find.bySemanticsLabel('Close'));
+      await tester.pumpAndSettle();
+      expect(art, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: mobile,
+  );
+
+  testWidgets('large text leaves room for the vehicle and charge controls', (
+    tester,
+  ) async {
+    final state = await _setup(tester);
+    state.setVehicle(state.vehicleCatalog.firstWhere((v) => v.hasEngine));
+    tester.view.physicalSize = const Size(360, 740);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(_app(state, reduced: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(RegExp('Change battery level')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(find.byType(VehicleArtwork)).dy,
+      lessThanOrEqualTo(
+        tester.getTopLeft(find.text(state.me.vehicle!.name)).dy,
+      ),
+    );
+    final target = find.byType(Slider).last;
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    expect(target.hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('only my active charging check-in shows my vehicle', (
+    tester,
+  ) async {
+    final state = await _setup(tester);
+    final station = state.stations.first;
+    station.checkIns
+      ..clear()
+      ..add(
+        CheckIn(
+          userId: state.demoAccounts[1].id,
+          charging: true,
+          createdAt: state.now,
+        ),
+      );
+    await tester.pumpWidget(
+      _app(
+        state,
+        screen: StationDetailScreen(stationId: station.id),
+        reduced: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final art = find.byType(VehicleArtwork);
+    await tester.ensureVisible(find.text('I am charging'));
+    await tester.pumpAndSettle();
+    expect(art, findsNothing);
+    await tester.tap(find.text('I am charging'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<VehicleArtwork>(art).vehicle, state.me.vehicle);
+    expect(
+      tester.widget<VehicleArtwork>(art).charging?.percent,
+      state.batteryPct,
+    );
+    state.setVehicle(
+      state.vehicleCatalog.singleWhere((v) => v.name == 'Nissan Leaf'),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<VehicleArtwork>(art).vehicle, state.me.vehicle);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Check out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check out'));
+    await tester.pumpAndSettle();
+    expect(art, findsNothing);
+    expect(station.checkIns, hasLength(1));
+  });
+
   testWidgets('station status and queue keep only current actions active', (
     tester,
   ) async {
@@ -568,18 +692,67 @@ void main() {
     await tester.ensureVisible(find.text('Now charging'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('I am waiting').hitTestable(), findsNothing);
+    expect(find.byType(VehicleArtwork), findsNothing);
     expect(find.text('Now charging').hitTestable(), findsOneWidget);
     await tester.tap(find.text('Now charging'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(AppMotion.standard);
     expect(state.myCheckIn(station)?.charging, isTrue);
+    expect(find.byType(VehicleArtwork), findsOneWidget);
+    expect(
+      tester
+          .widget<VehicleArtwork>(find.byType(VehicleArtwork))
+          .charging
+          ?.until,
+      state.chargingUntil,
+    );
     expect(find.text('Now charging'), findsNothing);
     await tester.tap(find.text('Check out'));
     await tester.pumpAndSettle();
     expect(state.myCheckIn(station), isNull);
+    expect(find.byType(VehicleArtwork), findsNothing);
     expect(find.text('I am waiting').hitTestable(), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'battery light follows only my charging check-in and manual level',
+    (tester) async {
+      final state = await _setup(tester);
+      final station = state.stations.first;
+      station.checkIns.add(
+        CheckIn(
+          userId: state.me.id,
+          charging: true,
+          createdAt: state.now.subtract(const Duration(days: 1)),
+        ),
+      );
+      await tester.pumpWidget(_app(state));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel(RegExp('Change battery level')));
+      await tester.pumpAndSettle();
+      VehicleArtwork art() => tester.widget(find.byType(VehicleArtwork));
+      expect(art().charging, isNull);
+      state.checkIn(station, charging: false);
+      await tester.pumpAndSettle();
+      expect(art().charging, isNull);
+      state.checkIn(station, charging: true);
+      await tester.pump();
+      final original = state.batteryPct;
+      await tester.pump(const Duration(seconds: 6));
+      expect(state.batteryPct, original);
+      expect(art().charging?.percent, original);
+      await tester.drag(find.byType(Slider).first, const Offset(-90, 0));
+      await tester.pump();
+      expect(state.batteryPct, lessThan(original));
+      expect(art().charging?.percent, state.batteryPct);
+      state.checkOut(station);
+      await tester.pumpAndSettle();
+      expect(art().charging, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('cost bars track the slider without lag', (tester) async {
     final state = await _setup(tester);

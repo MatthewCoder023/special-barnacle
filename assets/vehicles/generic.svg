@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600">
+  <defs>
+    <linearGradient id="body" x2="0%" y2="100%">
+      <stop stop-color="#E3E9F0"/>
+      <stop offset=".47" stop-color="#F3FAFC"/>
+      <stop offset=".52" stop-color="#C2CFDD"/>
+      <stop offset=".84" stop-color="#E3E9F0"/>
+      <stop offset="1" stop-color="#98A3B3"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0%" y2="100%">
+      <stop stop-color="#5B6779"/>
+      <stop offset="1" stop-color="#1D2D42"/>
+    </linearGradient>
+    <g id="wheel">
+      <circle r="84" fill="#172132"/>
+      <circle r="62" fill="#5B6779" stroke="#CBD6E1" stroke-width="5"/>
+      <circle r="47" fill="#253345" stroke="#98A3B3" stroke-width="4"/>
+      <path d="M0 0V-59M0 0L56-18M0 0L35 48M0 0L-35 48M0 0L-56-18" stroke="#CBD6E1" stroke-width="17"/>
+      <circle r="17" fill="#5B6779" stroke="#CBD6E1" stroke-width="5"/>
+    </g>
+  </defs>
+  <path fill="#0B1120" d="M124 334H1048L1060 406L986 433H197L124 407Z"/>
+  <path fill="url(#body)" stroke="#98A3B3" stroke-width="4" stroke-linejoin="round"
+        d="M92 391L98 282Q100 258 127 238L188 173L169 155Q255 126 446 126C614 126 660 139 823 238C937 248 1016 266 1069 294Q1100 316 1100 368L1108 393L1092 418L1013 425C1018 276 800 276 806 429H397C402 276 184 274 190 423L118 413Q91 409 92 391Z"/>
+  <path fill="url(#glass)" d="M188 230L244 166Q337 146 491 148L507 241L220 236Q199 236 188 230ZM516 148C619 151 685 177 783 246L539 242Z"/>
+  <path fill="#F3FAFC" opacity=".22" d="M243 169Q349 147 491 150L500 205L224 191ZM517 150Q606 153 670 180L764 240L531 209Z"/>
+  <path fill="none" stroke="#98A3B3" stroke-width="3" d="M516 247L524 409M761 256Q781 319 761 409M306 246L359 312"/>
+  <path fill="none" stroke="#5B6779" stroke-width="8" stroke-linecap="round" d="M364 266H409M566 270H611"/>
+  <path fill="#5B6779" d="M105 267L213 267L179 292H98ZM1073 300L974 287L1006 316L1092 327Z"/>
+  <path fill="#F3FAFC" d="M1074 302L993 293L1009 304L1083 314Z"/>
+  <path fill="#00758C" d="M399 410L802 404V411L399 416Z"/>
+  <use href="#wheel" x="294" y="412"/>
+  <use href="#wheel" x="909" y="412"/>
+</svg>

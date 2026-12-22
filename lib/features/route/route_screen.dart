@@ -10,6 +10,7 @@ import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/glass.dart';
 import '../../core/widgets/overlays.dart';
+import '../../core/widgets/vehicle_artwork.dart';
 import '../../data/models.dart';
 import '../../data/place_search.dart';
 import '../../data/seed_data.dart';
@@ -845,25 +846,11 @@ class _BatterySheet extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(v.name, style: small),
-        const SizedBox(height: 4),
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(
-                text: '${state.batteryPct.round()}%',
-                style: const TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              TextSpan(
-                text:
-                    '   about ${range.round()} km${v.hasEngine ? ' electric' : ''}',
-                style: const TextStyle(fontSize: 15),
-              ),
-            ],
-          ),
+        _BatterySummary(
+          vehicle: v,
+          percent: state.batteryPct.round(),
+          rangeKm: range.round(),
+          chargingUntil: state.chargingUntil,
         ),
         // The thumb follows the finger directly; values update as it moves.
         Slider(
@@ -905,6 +892,68 @@ class _BatterySheet extends StatelessWidget {
           onChanged: (v) => state.setChargingPrefs(chargeToPct: v.round()),
         ),
       ],
+    );
+  }
+}
+
+class _BatterySummary extends StatelessWidget {
+  const _BatterySummary({
+    required this.vehicle,
+    required this.percent,
+    required this.rangeKm,
+    required this.chargingUntil,
+  });
+
+  final Vehicle vehicle;
+  final int percent;
+  final int rangeKm;
+  final DateTime? chargingUntil;
+
+  @override
+  Widget build(BuildContext context) {
+    final readings = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(vehicle.name, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 4),
+        Text(
+          '$percent%',
+          style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700),
+        ),
+        Text(
+          'about $rangeKm km${vehicle.hasEngine ? ' electric' : ''}',
+          style: const TextStyle(fontSize: 15),
+        ),
+      ],
+    );
+    final artwork = VehicleArtwork(
+      vehicle: vehicle,
+      charging: chargingUntil == null
+          ? null
+          : (percent: percent, until: chargingUntil!),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Reserve space for the range independently of the slider's value.
+        final textWidth = MediaQuery.textScalerOf(context).scale(15) * 11;
+        final width = math.min(200.0, constraints.maxWidth - textWidth - 8);
+        if (width < 104) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(child: SizedBox(width: 160, child: artwork)),
+              readings,
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: readings),
+            const SizedBox(width: 8),
+            SizedBox(width: width, child: artwork),
+          ],
+        );
+      },
     );
   }
 }
