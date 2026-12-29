@@ -46,6 +46,9 @@ class SupabaseStore implements RemoteStore {
   String? get userId => _client.auth.currentUser?.id;
 
   @override
+  String? get userEmail => _client.auth.currentUser?.email;
+
+  @override
   Future<void> signIn(String email, String password) => _guard(
     () => _client.auth.signInWithPassword(email: email, password: password),
   );
@@ -142,8 +145,12 @@ class SupabaseStore implements RemoteStore {
   });
 
   @override
-  Stream<void> get signedIn => _client.auth.onAuthStateChange
-      .where((change) => change.event == AuthChangeEvent.signedIn)
+  Stream<void> get sessionChanges => _client.auth.onAuthStateChange
+      .where(
+        (change) =>
+            change.event == AuthChangeEvent.signedIn ||
+            change.event == AuthChangeEvent.signedOut,
+      )
       .map((_) {});
 
   /// Rows per request. Supabase's API returns at most 1,000 rows per
@@ -185,11 +192,17 @@ class SupabaseStore implements RemoteStore {
 
   @override
   Future<RemoteSnapshot> load() => _guard(() async {
+    final account = userId;
     final since = DateTime.now().subtract(statusReportWindow);
     final results = await Future.wait([
       for (final table in remoteTables) _rows(table, reportsSince: since),
     ]);
-    final counts = await Future.wait([
+    final tables = {
+      for (final (i, table) in remoteTables.indexed) table: results[i],
+    };
+    final admin =
+        account == userId && shouldLoadAudit(account, tables['profiles']!);
+    final additional = await Future.wait([
       for (final fn in remoteFunctions)
         _client
             .rpc(fn)
@@ -199,11 +212,13 @@ class SupabaseStore implements RemoteStore {
                   Map<String, dynamic>.from(r as Map),
               ],
             ),
+      if (admin) _rows('audit_log'),
     ]);
     return buildSnapshot({
-      for (var i = 0; i < remoteTables.length; i++) remoteTables[i]: results[i],
+      ...tables,
       for (var i = 0; i < remoteFunctions.length; i++)
-        remoteFunctions[i]: counts[i],
+        remoteFunctions[i]: additional[i],
+      if (admin) 'audit_log': additional.last,
     });
   });
 

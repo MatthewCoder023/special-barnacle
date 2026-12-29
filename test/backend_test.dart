@@ -91,6 +91,7 @@ class FakeStore implements RemoteStore {
 
   /// Who signs in; the member by default.
   String user = _me;
+  PlatformRole role = PlatformRole.member;
 
   /// Rows added to the standard tables, for tests that need them.
   Map<String, List<Row>> extra = {};
@@ -102,9 +103,15 @@ class FakeStore implements RemoteStore {
   @override
   String? get userId => isSignedIn ? user : null;
 
+  String? email;
+
+  @override
+  String? get userEmail => isSignedIn ? email : null;
+
   @override
   Future<void> signIn(String email, String password) async {
     if (password != 'correct-horse') throw RemoteException('Invalid login credentials');
+    this.email = email;
     isSignedIn = true;
   }
 
@@ -127,7 +134,7 @@ class FakeStore implements RemoteStore {
   Future<void> signInWithOAuth(String provider) async {}
 
   @override
-  Stream<void> get signedIn => const Stream.empty();
+  Stream<void> get sessionChanges => const Stream.empty();
 
   @override
   Future<String> uploadAvatar(Uint8List bytes, String contentType) async =>
@@ -147,6 +154,7 @@ class FakeStore implements RemoteStore {
   Future<RemoteSnapshot> load() async {
     loads++;
     final tables = _tables();
+    tables['profiles']!.first['role'] = role.name;
     extra.forEach((table, rows) => tables[table] = [...?tables[table], ...rows]);
     return buildSnapshot(tables);
   }

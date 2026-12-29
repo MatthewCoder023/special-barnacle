@@ -33,11 +33,11 @@ class _AdminScreenState extends State<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    if (!state.isAdmin) return const SizedBox.shrink();
     final approvals =
         state.pendingCommunities.length + state.pendingProviders.length;
     return TabPage(
       title: 'Admin',
-      subtitle: 'Platform administration',
       children: [
         Row(
           children: [
@@ -147,7 +147,7 @@ class _Approvals extends StatelessWidget {
     if (communities.isEmpty && providers.isEmpty) {
       return const EmptyState(
         icon: 'check',
-        title: 'Nothing waiting for approval',
+        title: 'No pending approvals',
         message: 'New communities and provider listings appear here.',
       );
     }
@@ -247,7 +247,7 @@ class _Verifications extends StatelessWidget {
     if (list.isEmpty) {
       return const EmptyState(
         icon: 'verified',
-        title: 'No owner verifications waiting',
+        title: 'No pending owner verifications',
       );
     }
     return Column(
@@ -342,7 +342,7 @@ class _Moderation extends StatelessWidget {
           const EmptyState(
             icon: 'flag',
             title: 'Moderation queue is clear',
-            message: 'Reports on reviews, and reports that community officers escalate, come here for a final decision.',
+            message: 'Flagged reviews and reports escalated by community officers appear here.',
           ),
         for (final r in list)
           Padding(

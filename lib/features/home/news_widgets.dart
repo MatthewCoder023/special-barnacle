@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
@@ -91,90 +93,38 @@ class SourceMark extends StatelessWidget {
   }
 }
 
-/// Large lead story with the headline over the image.
-class FeaturedArticleCard extends StatelessWidget {
-  const FeaturedArticleCard({super.key, required this.article});
+/// A single swipeable story. Leave the full text and date in the reader.
+class NewsPage extends StatelessWidget {
+  const NewsPage({super.key, required this.article, required this.topInset});
 
   final NewsArticle article;
+  final double topInset;
 
   @override
   Widget build(BuildContext context) {
     final a = article;
-    return Pressable(
-      onTap: () => pushScreen(context, ArticleScreen(article: a)),
-      label: a.title,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: AspectRatio(
-          aspectRatio: 1.25,
+    return Semantics(
+      button: true,
+      label: 'EV news, ${a.source}, ${a.title}, ${timeAgo(a.publishedAt)}',
+      hint: 'Open article',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => pushScreen(context, ArticleScreen(article: a)),
+        child: ExcludeSemantics(
           child: Stack(
             fit: StackFit.expand,
             children: [
-              AppHero(
-                tag: 'news-${a.id}',
-                child: NewsImage(article: a, radius: 0),
-              ),
-              // Darkens the lower part so the headline stays readable on any
-              // photo.
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.25, 1],
-                    colors: [
-                      AppColors.ink.withValues(alpha: 0),
-                      AppColors.ink.withValues(alpha: 0.88),
-                    ],
-                  ),
+              if (a.imageUrl != null)
+                AppHero(
+                  tag: 'news-${a.id}',
+                  child: NewsImage(article: a, radius: 0),
                 ),
-              ),
               Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        SourceMark(a.source),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            a.source,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        if (a.isSample) const Tag('Sample', tone: Tone.warning),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      a.title,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.white,
-                        fontSize: 20,
-                        height: 1.25,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      timeAgo(a.publishedAt),
-                      style: TextStyle(
-                        color: AppColors.white.withValues(alpha: 0.85),
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ],
+                padding: EdgeInsets.only(top: topInset),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    return _caption(context, constraints.maxHeight);
+                  },
                 ),
               ),
             ],
@@ -183,93 +133,148 @@ class FeaturedArticleCard extends StatelessWidget {
       ),
     );
   }
+
+  Widget _caption(BuildContext context, double available) {
+    final a = article;
+    final photo = a.imageUrl != null;
+    final safe = MediaQuery.paddingOf(context);
+    final foreground = photo ? AppColors.white : AppColors.ink;
+    final secondary = photo ? AppColors.white : AppColors.inkSoft;
+    final scaler = MediaQuery.textScalerOf(context);
+    final bottom = safe.bottom + 20;
+    final height = available - bottom;
+    final compact = height < 270 || scaler.scale(16) > 24;
+    final fontSize = compact ? 21.0 : (photo ? 27.0 : 31.0);
+    final line = scaler.scale(fontSize) * 1.2;
+    final metaHeight = scaler.scale(14) * 1.5 + 12;
+    final showMeta = height >= metaHeight + line;
+    final summary = a.summary.trim();
+    final showSummary = !compact && summary.isNotEmpty && summary != a.title;
+
+    final copy = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showMeta) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  a.isSample ? 'Sample' : a.source,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: photo ? AppColors.teal : AppColors.tealDeep,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  timeAgo(a.publishedAt),
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: secondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        Flexible(
+          child: Text(
+            a.title,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: fontSize,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              color: foreground,
+            ),
+          ),
+        ),
+        if (showSummary) ...[
+          const SizedBox(height: 12),
+          Text(
+            summary,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 15, height: 1.45, color: secondary),
+          ),
+        ],
+      ],
+    );
+    return Align(
+      alignment: photo ? Alignment.bottomCenter : Alignment.center,
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.fromLTRB(
+          safe.left + 22,
+          photo ? math.min(64, math.max(0, height * 0.12)) : 0,
+          safe.right + 22,
+          bottom,
+        ),
+        decoration: photo
+            ? BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0, 0.18, 0.76],
+                  colors: [
+                    AppColors.ink.withValues(alpha: 0),
+                    AppColors.ink.withValues(alpha: 0.77),
+                    AppColors.ink.withValues(alpha: 0.97),
+                  ],
+                ),
+              )
+            : null,
+        child: Align(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 670),
+            child: copy,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-/// One story in the feed: source and date, headline, thumbnail.
-class ArticleRow extends StatelessWidget {
-  const ArticleRow({super.key, required this.article});
+/// Share the publisher actions between the feed and the reading view.
+class ArticleLinkButton extends StatelessWidget {
+  const ArticleLinkButton({super.key, required this.url, this.open = false});
 
-  final NewsArticle article;
+  final String url;
+  final bool open;
+
+  static Future<void> launch(BuildContext context, String url) async {
+    final ok = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.inAppBrowserView,
+    );
+    if (!ok && context.mounted) {
+      showToast(context, 'Could not open the article.', success: false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final a = article;
-    final text = Theme.of(context).textTheme;
-    return Pressable(
-      onTap: () => pushScreen(context, ArticleScreen(article: a)),
-      label: a.title,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                SourceMark(a.source),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    a.source,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall?.copyWith(fontSize: 13),
-                  ),
-                ),
-                if (a.isSample) ...[
-                  const Tag('Sample', tone: Tone.warning),
-                  const SizedBox(width: 8),
-                ],
-                Text(timeAgo(a.publishedAt), style: text.bodySmall),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        a.title,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16.5,
-                          height: 1.3,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (a.summary.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          a.summary,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            height: 1.4,
-                            color: AppColors.inkSoft,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 14),
-                SizedBox(
-                  width: 76,
-                  height: 76,
-                  child: AppHero(
-                    tag: 'news-${a.id}',
-                    child: NewsImage(article: a),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+    final label = open ? 'Read full article' : 'Copy link';
+    return IconButton(
+      tooltip: label,
+      icon: open
+          ? const Icon(Icons.open_in_new_rounded, size: 21)
+          : const AppIcon('copy', size: 20),
+      onPressed: open
+          ? () => launch(context, url)
+          : () async {
+              await Clipboard.setData(ClipboardData(text: url));
+              if (context.mounted) showToast(context, 'Link copied.');
+            },
     );
   }
 }
@@ -284,16 +289,6 @@ class ArticleScreen extends StatelessWidget {
 
   final NewsArticle article;
 
-  Future<void> _open(BuildContext context) async {
-    final ok = await launchUrl(
-      Uri.parse(article.url!),
-      mode: LaunchMode.inAppBrowserView,
-    );
-    if (!ok && context.mounted) {
-      showToast(context, 'Could not open the article.', success: false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final a = article;
@@ -301,24 +296,14 @@ class ArticleScreen extends StatelessWidget {
     final serif = GoogleFonts.sourceSerif4(color: AppColors.ink);
     return DetailScaffold(
       title: 'EV news',
-      actions: [
-        if (url != null)
-          IconSquare(
-            icon: 'copy',
-            label: 'Copy link',
-            onTap: () async {
-              await Clipboard.setData(ClipboardData(text: url));
-              if (context.mounted) showToast(context, 'Link copied.');
-            },
-          ),
-      ],
+      actions: [if (url != null) ArticleLinkButton(url: url)],
       bottom: url == null
           ? null
           : AppButton(
-              label: 'Read the full article',
+              label: 'Read full article',
               icon: 'arrow',
               expand: true,
-              onTap: () => _open(context),
+              onTap: () => ArticleLinkButton.launch(context, url),
             ),
       children: [
         Row(
@@ -355,24 +340,27 @@ class ArticleScreen extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
-        const SizedBox(height: 18),
-        AspectRatio(
-          aspectRatio: 16 / 9,
-          child: AppHero(
-            tag: 'news-${a.id}',
-            child: NewsImage(article: a),
+        if (a.imageUrl != null) ...[
+          const SizedBox(height: 18),
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: AppHero(
+              tag: 'news-${a.id}',
+              child: NewsImage(article: a),
+            ),
           ),
-        ),
+        ],
         const SizedBox(height: 20),
         if (a.summary.isNotEmpty)
           Text(a.summary, style: serif.copyWith(fontSize: 18, height: 1.6)),
         const SizedBox(height: 20),
-        NoticeBox(
-          a.isSample
-              ? 'This is a sample item. Connect the backend to see real EV news from Philippine publishers, refreshed every day.'
-              : 'This is the publisher\'s own summary. The full story is on ${a.source}, and opens there.',
-          tone: a.isSample ? Tone.warning : Tone.cyan,
-        ),
+        if (a.isSample)
+          const NoticeBox('Sample article', tone: Tone.warning)
+        else if (url != null)
+          Text(
+            'Full story opens on ${a.source}.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
       ],
     );
   }

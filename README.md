@@ -17,7 +17,7 @@ flutter run
 flutter test
 ```
 
-The sign-in screen offers one sample account per role: member, community leader, guest, service provider and platform administrator.
+The sample sign-in screen and account switcher offer member, community leader, guest and service provider accounts. The Admin console requires an authenticated Supabase account with the platform administrator role.
 
 ### Building on a Mac with iCloud Desktop sync
 
@@ -45,7 +45,7 @@ Five tabs, icons only, with Home in the middle and shown first. Home is larger t
 - **Community** holds groups, discovery and events. Events have no tab of their own; each community and tribe also has its own Events tab.
 - **Route** is the map: stations, route planning and the navigation view.
 - **Services** is the service and parts directory plus the cost comparison.
-- **Profile** is the account: photo, name and username, My EV and charging preferences, communities and activity, notification and privacy preferences, password, sign out.
+- **Profile** shows the photo, name and signed-in email when available. **Edit profile → Account** shows the role and any verified ownership. The menu keeps My EV, charging preferences, communities and activity, notifications, privacy, password and sign out together.
 
 Inside a module, functions are switched with text tabs (bold label, short teal line under the active one), not pills or outlined buttons. `PillRow` and `SegmentedTabs` in `lib/core/widgets/basics.dart` are the only two tab styles. `ChoicePill` is kept for form choices such as a category or tags, not for navigation.
 
@@ -55,7 +55,7 @@ The six modules of the approved proposal, and where each lives. Code comments st
 
 | Module | Features | Where | What it covers |
 |---|---|---|---|
-| M1 EV Charging and Routes | F1–F4 | `lib/features/route`, `lib/features/charging/station_detail_screen.dart`, `tools_screens.dart` (range and trip checks) | Ranked compatible stations, status reports and queue check-ins, round-trip range check, trip planning with up to two charging stops and a safety reserve, "Route here" from stations, providers and trip checks into the Route tab |
+| M1 EV Charging and Routes | F1–F4 | `lib/features/route`, `lib/features/charging/station_detail_screen.dart`, `tools_screens.dart` (range and trip checks) | Ranked compatible stations, status reports and queue check-ins, round-trip range check, trip planning with up to two charging stops and a safety reserve, shared trip review and map selection, "Route here" from stations and providers |
 | M2 EV After Sales Market | F5–F9 | `lib/features/charging/services_screen.dart`, `provider_detail_screen.dart`, `lib/features/provider` | Cross-brand directory of verified providers and sellers, search and filters, provider listings, tribe recommendations |
 | M3 EV Community | F10–F14 | `lib/features/engagement/discussion_screens.dart`, reviews in `lib/features/shared` | Tagged discussions and Q&A, replies, station and provider reviews, helpfulness votes, verified-owner labels, content reports |
 | M4 Community Engagement Hub | F15–F20 | `lib/features/community`, `lib/features/events`, `lib/features/engagement/proposal_screens.dart`, `voice_screens.dart` | Communities and tribes with roles, join requests, announcements, events with each attendee's vehicle and a route check, proposals and polls, concern board and concern summaries |
@@ -82,6 +82,7 @@ The rules in `lib/domain` have no Flutter or backend dependencies, so they can m
 Home shows EV news, Philippine coverage first. It is an addition outside modules M1 to M6.
 
 - The Edge Function `supabase/functions/fetch-ev-news` reads the RSS feeds listed in the `news_sources` table and stores each item in `news_articles`. A database schedule runs it every day at 6:00 AM Philippine time (`supabase/schedule_news.sql`).
+- Before deploying the protected function, store the same randomly generated value of at least 32 characters in the project's existing Supabase Vault as `news_cron_secret` and in Edge Function secrets as `NEWS_CRON_SECRET`. Keep it out of the app, SQL files and logs. Run `supabase/schedule_news.sql` with the project placeholders filled in locally, then deploy `fetch-ev-news`. The legacy anon token still passes the gateway. The function separately checks the job credential or a signed-in administrator's current profile for manual POST requests.
 - Sources today: Google News (Philippine EV search), CarGuide.PH, Top Gear Philippines and Electrek (world). General motoring feeds are filtered to stories that mention EV terms. To add or drop a source, edit `news_sources`.
 - Only what the feed publishes is stored: headline, a summary of up to 300 characters, the image link and the link to the original. The article page shows that, then opens the full story on the publisher's site in an in-app browser. Article bodies are never copied.
 - Without a backend the feed shows placeholder items marked "Sample".
@@ -96,20 +97,88 @@ Home shows EV news, Philippine coverage first. It is an addition outside modules
 | The map | Mapbox Standard style with a Mapbox token; otherwise a schematic grid (`lib/features/route/ev_map.dart`) |
 | Device location | GPS in Luzon; otherwise a fixed point in Makati, explained on screen |
 | Distances, travel times, route lines, turn instructions | Mapbox Directions when signed in (Edge Function `mapbox-directions`); otherwise **estimated** from straight-line distance and labelled |
-| Movement in the navigation view | Follows the device on a road route; otherwise **simulated** and labelled |
-| Destination search | Stations, providers and preset places, plus Mapbox Search Box results with a token |
+| Movement in the navigation view | **Start Navigation** follows GPS on a road route. Only **Map options → Simulate drive** runs a labelled simulation. |
+| Destination search | Stations, providers, recent destinations, preset places and map pins. With a token, Mapbox Search Box handles landmarks and Geocoding v6 handles explicit street addresses. |
 
 See `docs/mapbox-setup.md` for tokens, secrets, limits and pricing.
 
+### Reviewing a trip on Route
+
+**Where to?** opens quick search and all recent destinations. **Plan trip** lets you set either endpoint first using the same search or a confirmed map pin. **Trip details** and **Trip check (list view)** open the same preview. Select an option to review its driving and charging time, estimated arrival if leaving now, and itinerary.
+
+Open **Map options** at the top left to browse stations or find the nearest service provider. With a vehicle selected, you can also choose **Charge now**, filter stations by connector or check round-trip range. Members can report station status here. The station list shows the total and how many match your connector.
+
+Tap the battery percentage to see its timestamp and adjust it to match the vehicle. EVyahe saves the latest manual reading on this device for each account and vehicle model. Switching back restores that model's reading. Without a reading, planning uses the 62% default. Estimates, simulations and check-ins leave the saved reading unchanged.
+
+The optional [Tesla Model 3 pilot](docs/tesla-pilot.md) is disabled by default. In a configured pilot build, the approved driver can connect under **Profile → My EV** to use recent cached battery and charging observations. Manual entry remains available.
+
+**View on map** keeps the selection without requesting directions again. A custom start is for simulation. Choose **Use current location** with GPS available to recalculate from the device before starting live guidance. Plans stay in memory. Closing a plan with only a starting point discards that draft.
+
+### Comparing routes
+
+The map and trip review share up to three options. Choose a card or tap a different route line in the preview. The selected road supplies the guidance steps. When the same trip refreshes, a manual choice stays selected if its road geometry and stops still match and it remains eligible.
+
+The app excludes trips below the reserve and trips with a charger recently reported down from recommendations. Road data takes priority over offline estimates. Within each group, the app favors options that leave enough battery to return or reach a listed compatible charger while keeping the reserve. It then compares total driving and charging time, fewer stops, shorter distance and higher arrival charge. A feasible one-way trip remains selectable. With no eligible option, the preview shows no recommendation.
+
+**Trip details** estimates the return by driving the selected route's distance again from the projected arrival level, without another charge. If that would use the reserve, the review shows the minimum battery needed to leave the destination or advises a charging stop for longer returns. It checks nearby chargers using estimated road distance. For plug-in hybrids these checks cover electric driving only. The app makes no extra Directions requests for these estimates. Actual return roads, charger access and availability may differ.
+
+A direct Directions request can return up to two additional roads. When available, the shortlist keeps a viable charging itinerary alongside direct roads. Offline planning keeps the existing charging choices and does not invent alternative roads. See [Mapbox setup](docs/mapbox-setup.md) for the Edge Function rollout.
+
+### Active navigation
+
+**Start Navigation** follows the selected road using device location. Until a drive is ready, the main button shows the next step, such as enabling location, waiting for GPS, switching a custom start to your location or retrying road routing. If you have moved more than 100 m, refresh the route first. The battery reserve check still applies.
+
+For testing, open **Map options → Simulate drive** on an eligible preview. The **Simulated** label stays visible even when GPS becomes available. End the simulation and start live navigation separately.
+
+During live guidance, the map faces the direction of travel and leaves more road visible ahead at speed. It zooms closer near turns, charging stops and arrival. The arrow uses GPS course or direction inferred from reliable movement. It holds its direction at a stop. Before a direction is available the map stays north-up and the driver appears as a dot.
+
+Pan or pinch to explore and tap **Resume following** to return to the latest position. Reduced motion makes camera and marker updates immediate. Previews and simulations stay north-up. The banner shows the next turn on the current leg or the next planned charging stop. Starting another route requires confirmation.
+
+**Road matching** uses recent movement and direction of travel to distinguish nearby parts of the selected route. The phone and CarPlay align the marker with a close match and show the GPS position when the match is uncertain. A small drift at a stop or a reading just beyond a missed corner can leave the current turn visible until movement confirms it. Rerouting uses the measured position. Parallel streets and stacked roads can remain ambiguous with GPS alone.
+
+In landscape, the trip panel moves beside the map when there is enough width. Rotating keeps the selected route and current drive. Scroll inside the panel to review longer route options or larger text. The main trip controls stay at the bottom. Tap a location warning to retry or hold it to read the full message.
+
+Live guidance requests position updates every 5 m of movement. Browsing and simulation keep the 25 m setting. If the GPS stream goes quiet, EVyahe checks for a fresh position so a stop at a traffic light can keep guidance active. An unreliable fix, a failed check or a position more than 60 m off the route pauses guidance. The app keeps the last progress and resumes when a reliable fix returns to the route. Arrival requires both proximity to the road endpoint and progress through the last turn.
+
+**Voice guidance** starts automatically on live drives on iOS and Android. Tap the maneuver banner to repeat the current instruction. The speaker control mutes guidance or turns it back on and reads the latest cue. Mute stays in effect across trips until you unmute, sign out or restart the app. If speech is unavailable, tap the crossed-out speech icon to retry. Visual instructions remain available.
+
+The app uses English speech for turns, planned charging stops, location loss and recovery, rerouting and arrival. It stays silent during previews and simulations. Mute also applies while the phone is locked.
+
+**Audio interruptions** can pause a spoken turn while the map and route continue. When the system allows speech again, EVyahe checks the next valid GPS update and reads the current instruction. Missed turns do not play back in a queue. Disconnecting an audio device stops the current prompt. Tap the banner to hear the latest instruction again.
+
+**Background navigation** begins when you start live guidance with the app visible. You can switch apps or lock the phone. EVyahe uses the same GPS fixes for spoken turns, traffic checks, rerouting and charging stops. It stops background guidance on arrival, End route, sign-out or loss of location permission. Previewing a trip or simulating a drive never starts it.
+
+- On Android, allow notifications to see the next instruction, distance and ETA. Declining the notification prompt leaves spoken guidance available.
+- On iPhone, a Live Activity shows the same guidance on iOS 16.2 and later when enabled. Earlier supported versions can still give spoken instructions.
+- A lost fix replaces the turn with a status message. Return to the app to resolve permission problems or review a charging stop. The phone's privacy settings can hide lock-screen details.
+
+**Automatic rerouting** runs only during live guidance. Three off-route fixes with movement of at least 5 m between counted fixes and 10 m from the first confirm a departure. Moving more than 100 m back along the route also counts as a deviation. The app keeps the original route visible while it checks roads from the latest position to the same destination. It uses estimated remaining charge, including travel off the route, and prefers the remaining charging stops when they still work. A different feasible itinerary can replace them.
+
+Returning to the route resumes guidance immediately and discards any pending reroute. After a temporary failure the app can try once more as you continue driving. **Retry** remains available to recalculate from the latest position. The app never switches a live drive to simulation. **End route** returns to the original preview.
+
+**Arrival time** includes the remaining driving time and planned charging time. During live guidance, the app checks traffic on the selected roads about every five minutes, or sooner if progress slows. If the check fails or returns a different route, guidance continues with the previous timing. Trip previews and simulations assume charging to the planned targets. During a live drive, a fresh lower reading from the linked vehicle adjusts the estimate for the current leg. Confirm any charge gained at a stop with **Continue trip**.
+
+**Live range checks** use the original vehicle and reserve. If a lower reading or a confirmed detour puts a battery-electric vehicle below reserve at the next stop or destination, the app checks new roads and charging stops from the current GPS position. It also checks alternatives if you keep driving toward a planned charger that becomes unavailable. Turn guidance continues during the check. If no suitable road is found, the existing route stays visible with a warning and **Retry**. Plug-in hybrids retain their electric-range warning without an automatic diversion for low charge alone.
+
+Trip details estimate driving energy in kWh from the selected vehicle's rated consumption. For plug-in hybrids this is the energy needed to drive the route on electricity. During guidance, the estimated battery also highlights a projected shortfall against your reserve at the next charger or destination. Confirmed detours count toward consumption and the time needed to charge at the next stop. These estimates leave your saved battery reading and its timestamp unchanged.
+
+### Continuing a live trip after a charging stop
+
+- **Stop details** opens the next charging stop. **Station details and queue** opens its reports and check-in controls. Use **Back to trip** to return to the stop sheet. A queue check-in never changes the battery.
+- At the stop, choose **Continue trip**, set the level shown on the vehicle and confirm it. EVyahe saves the reading for the vehicle that started the trip. Closing the sheet discards unconfirmed edits. Check out of the station queue separately.
+- To skip a stop, choose **Skip stop** and confirm. For a charger reported unavailable, choose **Review stop** and **Find another route**. Passing the stop by more than 50 m also triggers a range check without adding charge.
+- The app uses the latest GPS position, destination, vehicle, reserve and charge target to plan the remaining trip. Completed and skipped stations are excluded for this drive. Guidance resumes on a feasible road route. If the check fails, use **Retry**. Before passing a working charger, **Keep original stop** can undo an unsuccessful skip. At a stop you can enter a revised reading after charging further.
+
 ### How trips with charging stops are planned
 
-The user picks a start (current location by default) and a destination, and sets the battery level, a safety reserve (default 10%) and the level to charge to at each stop (default 80%). The planner then:
+The planner uses the selected starting charge, safety reserve (default 10%) and charge target (default 80%). Trip details show both total electric range and the distance available before reaching the reserve.
 
-1. Checks whether the vehicle reaches the destination with the reserve still in hand. If so, Direct is offered first, plus up to two top-up options on the way.
-2. Otherwise it picks a compatible station within 2 km of the remaining route that the vehicle can reach above the reserve and that brings it closer, charges there, and repeats, up to two stops. A charger near the start is allowed (charge before leaving); a charger at the destination is not a stop.
-3. It builds up to three options this way: fewest stops, fastest chargers, and most reliable by recent status reports. Stations reported not working in the last 24 hours go last. Each option shows driving and charging time, extra distance against driving direct, the battery level on reaching each stop and on arrival.
+**Charge now** and the recommended station list apply the same reserve to a round trip. If none qualifies, the nearest compatible station reachable one way with the reserve can still appear. The list uses matching plug power and skips stations with a recent outage or no usable power rating. All stations remains available for browsing.
 
-With road routing available (`MapboxRouteService` in `lib/domain/mapbox_routes.dart`), the stop choices above stay the same, and each option is then sent to Mapbox Directions (`driving-traffic`) through the Edge Function. Battery at each stop, charging time, feasibility, detour and total time are recomputed from the road legs, so an option that only worked on straight-line distance is marked not feasible. The Mapbox token stays on the server, and each user is limited to 60 Directions requests an hour.
+1. A direct trip within range can include optional top-ups. When charging is needed, the planner checks reachable chargers in travel order and looks for a complete one- or two-stop itinerary. Every leg must finish at or above the reserve. It skips stops that would add no energy.
+2. A candidate must be within 2 km of the search line, have a compatible plug with known positive power and have no recent outage report. A charger near departure is allowed for a required stop. The destination itself is excluded. Progress, reported status, queue and compatible charging power help distinguish options.
+3. Offline estimates use a straight corridor and the existing road-distance factor. When charging is needed, Mapbox routing first checks the direct road and looks for chargers along its geometry. The planner sends proposed waypoints back to Directions for actual leg distances. Optional top-ups on in-range trips can be checked in the first batch. The total stays within three Directions requests per plan and the existing hourly limit.
+4. Trip details show the minimum whole percentage for the next leg, including the reserve. Charging times assume 80% of the highest compatible plug rating. Vehicle-specific charging curves, queue time and weather are excluded. Reports and queues can change before arrival.
 
 The approved proposal allows up to two charging stops for trips (`EstimatedRouteService.maxStops`) and one planned stop for event route checks. The navigation view shows the next Mapbox turn instruction and follows the device location. Navigation stays inside the app; there is no hand-off to another maps app.
 
@@ -126,22 +195,23 @@ This path is written but has not been run, because no provider is enabled yet.
 
 The app runs in one of two modes, chosen at build time:
 
-- **Sample data** (default): no backend, a sample account picker, data resets on restart.
+- **Sample data** (default) uses a sample account picker without a backend. Sample records reset on restart. Locally saved battery readings stay separate from backend accounts.
 - **Supabase**: email sign-in and registration, records loaded from the database, every action saved to it.
 
-The project `evyahe` (Singapore region) already has the nine migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. A teammate setting up from scratch does this:
+The project `evyahe` (Singapore region) already has the nine base migrations, the seed data, the news function and its daily schedule applied, and `supabase.json` on this machine points at it. The optional Tesla migration and functions are documented separately in the [pilot setup](docs/tesla-pilot.md). A teammate setting up from scratch does this:
 
 1. Create a project at supabase.com, or get access to the existing one.
 2. In the SQL editor, run these files in order (skip if using the existing project):
    - `supabase/migrations/20261116000001_schema.sql` (tables, PostGIS)
    - `supabase/migrations/20261116000002_policies.sql` (role rules as row-level security, triggers)
    - `supabase/migrations/20261116000003_function_privileges.sql` (limits who can call the helper functions)
-   - `supabase/migrations/20261117000004_news.sql` (news tables and sources), then deploy `supabase/functions/fetch-ev-news` and run `supabase/schedule_news.sql`
+   - `supabase/migrations/20261117000004_news.sql` (news tables and sources), then follow the [news schedule and deployment instructions](#ev-news)
    - `supabase/migrations/20261117000005_profile_settings.sql` (username, photo, charging, notification and privacy preferences; the `avatars` storage bucket and its policies)
    - `supabase/migrations/20261120000006_privacy_rules.sql` (private membership lists, secret ballots and private RSVPs; see below)
    - `supabase/migrations/20261130000007_server_notifications_and_guards.sql` (notifications created by database triggers, ballot validation, RSVP and vote guards, event capacity)
    - `supabase/migrations/20261130000008_api_usage.sql` (usage log for the per-user routing limit), then deploy `supabase/functions/mapbox-directions` and set its `MAPBOX_SERVER_TOKEN` secret (see `docs/mapbox-setup.md`)
    - `supabase/migrations/20261205000009_report_status_on_insert.sql` (new content reports start as open, or escalated for reviews)
+   - `supabase/migrations/20261228000011_admin_access.sql` (protects escalated reports and prevents changing the report target during community review)
    - `supabase/seed.sql` (sample vehicles, stations, providers and reference data)
 3. Copy `supabase.example.json` to `supabase.json` and fill in the project URL and publishable key from Project Settings > API. `supabase.json` is ignored by git.
 4. Run the app with the settings:
@@ -165,7 +235,7 @@ How it fits together:
 - `lib/data/remote/remote_store.dart` is the interface the app depends on; `supabase_store.dart` implements it.
 - `lib/data/remote/row_mapping.dart` converts database rows to models and back.
 - `AppState` applies a change in memory first, then sends it. If the server rejects it, the user sees the message and the records reload. Pull down on any tab to reload.
-- The role rules are checked twice: in `AppState` so the screens hide what a role cannot do, and in the row-level security policies so the server refuses it regardless.
+- The shell, console and administrative actions check the active account against its loaded profile. Database row-level security checks the caller independently. Community leaders and officers can review open reports in their groups. Only administrators can finalize escalations. Test with `supabase/tests/admin_access.sql` in a disposable Supabase database after applying the migrations. It rolls back its fixtures.
 
 Privacy rules, from Section 3.11 of the proposal:
 
@@ -183,8 +253,8 @@ Known limits of this first version:
 - Privacy preferences (hide my vehicle, hide my name on station reports) are applied by the app. Profiles stay readable to every signed-in user at the database level, so a determined user could still read them.
 - Profile photos go to the public `avatars` bucket (2 MB, images only). Each user can write only inside a folder named after their own id; anyone with the link can view a photo.
 - Changing the password asks for the current one and signs in with it first, then sets the new one.
-- Charging-stop choice still uses straight-line distance to pick candidates; only the chosen routes are checked on real roads. `stations_near_line` in the schema could later pick candidates along the road line itself.
-- The navigation view shows turn instructions as text; there is no voice guidance or automatic re-routing when the driver leaves the route.
+- Charging-stop searches run locally against loaded stations. The two-stop limit and the Directions request budget can exclude other viable itineraries. A projected stop is only a candidate until Directions verifies its legs.
+- Spoken guidance requires an available English system voice. A drive runs in memory. Force-quitting or system termination ends it. Battery restrictions, audio interruptions and system settings can affect delivery.
 
 ## Not connected yet
 

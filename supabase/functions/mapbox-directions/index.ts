@@ -11,8 +11,7 @@
 // Secret: MAPBOX_SERVER_TOKEN (a Mapbox token used only here).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-
-type Coord = [number, number]; // [lng, lat]
+import { type Coord, directions } from "./directions.ts";
 
 // Service area: Luzon and nearby islands (west, south, east, north).
 const LUZON = { west: 116.9, south: 12.3, east: 124.6, north: 18.7 };
@@ -41,82 +40,6 @@ function isCoord(c: unknown): c is Coord {
     lat >= LUZON.south && lat <= LUZON.north;
 }
 
-type Step = { text: string; type: string; modifier: string | null; at_km: number };
-type Route = {
-  km: number;
-  minutes: number;
-  legs: { km: number; minutes: number }[];
-  geometry: string; // polyline, precision 6
-  steps: Step[];
-};
-
-type Result = { route: Route | { error: string }; counted: boolean };
-
-// `counted` is false only when Mapbox never handled the request (network
-// failure or a Mapbox server error), so outages do not use up a user's
-// hourly limit while every request Mapbox processed still counts.
-async function directions(coords: Coord[], token: string): Promise<Result> {
-  const path = coords.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";");
-  const params = new URLSearchParams({
-    geometries: "polyline6",
-    overview: "full",
-    steps: "true",
-    language: "en",
-    access_token: token,
-  });
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${path}?${params}`,
-    );
-  } catch {
-    return { route: { error: "Could not reach the routing service." }, counted: false };
-  }
-  if (!res.ok) {
-    // Do not echo Mapbox's reply: it can contain the request URL.
-    return {
-      route: {
-        error: res.status === 422
-          ? "No road route between these points."
-          : `Routing failed (${res.status}).`,
-      },
-      counted: res.status < 500,
-    };
-  }
-  const data = await res.json();
-  const route = data.routes?.[0];
-  if (data.code !== "Ok" || !route) {
-    return { route: { error: "No road route between these points." }, counted: true };
-  }
-
-  const steps: Step[] = [];
-  let meters = 0;
-  for (const leg of route.legs ?? []) {
-    for (const s of leg.steps ?? []) {
-      steps.push({
-        text: s.maneuver?.instruction ?? "",
-        type: s.maneuver?.type ?? "",
-        modifier: s.maneuver?.modifier ?? null,
-        at_km: meters / 1000,
-      });
-      meters += s.distance ?? 0;
-    }
-  }
-  return {
-    counted: true,
-    route: {
-      km: route.distance / 1000,
-      minutes: route.duration / 60,
-      legs: (route.legs ?? []).map((l: { distance: number; duration: number }) => ({
-        km: l.distance / 1000,
-        minutes: l.duration / 60,
-      })),
-      geometry: route.geometry,
-      steps,
-    },
-  };
-}
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply({ error: "Use POST." }, 405);
@@ -135,8 +58,11 @@ Deno.serve(async (req) => {
   if (!user) return reply({ error: "Sign in to plan road routes." }, 401);
 
   let routes: unknown;
+  let alternatives = false;
   try {
-    routes = (await req.json())?.routes;
+    const body = await req.json();
+    routes = body?.routes;
+    alternatives = body?.alternatives === true;
   } catch {
     return reply({ error: "Send JSON." }, 400);
   }
@@ -163,7 +89,7 @@ Deno.serve(async (req) => {
   }
 
   const results = await Promise.all(
-    (routes as Coord[][]).map((r) => directions(r, token)),
+    (routes as Coord[][]).map((r) => directions(r, token, alternatives)),
   );
 
   // Requests Mapbox handled count toward the limit; network failures and

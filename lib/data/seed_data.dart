@@ -142,8 +142,8 @@ class SeedData {
   late final List<AppNotification> notifications;
   late final List<NewsArticle> news;
 
-  /// Accounts offered on the demo sign-in screen, one per role.
-  static const demoAccountIds = ['u1', 'u2', 'u6', 'u7', 'u8'];
+  /// The administrator remains in sample records for attribution only.
+  static const demoAccountIds = ['u1', 'u2', 'u6', 'u7'];
 
   DateTime _ago({int d = 0, int h = 0, int m = 0}) =>
       now.subtract(Duration(days: d, hours: h, minutes: m));
@@ -1207,32 +1207,32 @@ class SeedData {
         source: 'Sample source',
         publishedAt: _ago(h: 3),
         title:
-            'Sample headline: new fast chargers open along a major expressway',
-        summary: 'This is a placeholder article. With the backend connected, this feed shows real electric vehicle news from Philippine publishers, refreshed every day.',
+            'New fast chargers open along a major expressway',
+        summary: 'The new stations give drivers more charging options on long trips.',
       ),
       NewsArticle(
         id: 'n2',
         isSample: true,
         source: 'Sample source',
         publishedAt: _ago(h: 9),
-        title: 'Sample headline: government updates incentives for electric vehicle buyers',
-        summary: 'Placeholder summary. Each real item carries the publisher\'s own headline, summary, image and a link to read the full story on their site.',
+        title: 'Government updates incentives for electric vehicle buyers',
+        summary: 'The update outlines which vehicles qualify and how buyers can apply.',
       ),
       NewsArticle(
         id: 'n3',
         isSample: true,
         source: 'Sample source',
         publishedAt: _ago(d: 1, h: 2),
-        title: 'Sample headline: owner clubs hold a weekend convoy to promote EV travel',
-        summary: 'Placeholder summary for a community story.',
+        title: 'Owner clubs hold a weekend convoy to promote EV travel',
+        summary: 'The groups planned a shared route with charging stops along the way.',
       ),
       NewsArticle(
         id: 'n4',
         isSample: true,
         source: 'Sample source',
         publishedAt: _ago(d: 1, h: 8),
-        title: 'Sample headline: a new electric crossover arrives in local showrooms',
-        summary: 'Placeholder summary for a product story.',
+        title: 'A new electric crossover arrives in local showrooms',
+        summary: 'Buyers can now compare range and charging options in person.',
       ),
       NewsArticle(
         id: 'n5',
@@ -1240,8 +1240,8 @@ class SeedData {
         philippines: false,
         source: 'Sample source',
         publishedAt: _ago(d: 2),
-        title: 'Sample headline: battery makers announce faster-charging cells',
-        summary: 'Placeholder summary for a world EV story.',
+        title: 'Battery makers announce faster-charging cells',
+        summary: 'The cells aim to shorten charging stops on longer journeys.',
       ),
     ];
 

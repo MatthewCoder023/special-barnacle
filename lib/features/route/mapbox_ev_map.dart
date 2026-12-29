@@ -9,20 +9,20 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/config/mapbox_config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/glass.dart';
 import '../../data/models.dart';
 import 'ev_map.dart';
+import 'live_driver_marker.dart';
+import 'route_camera.dart';
 
 /// The Mapbox map behind [EvMapView], which describes what it shows.
 ///
 /// It uses the Mapbox Standard style, toned down so EVYAHE's own layers stand
-/// out, and keeps the camera inside Luzon. Everything EVYAHE draws comes from
-/// a handful of GeoJSON sources that are replaced when the inputs change, so
-/// no marker objects are kept in sync by hand.
+/// out, and keeps the camera inside Luzon. Routes and pins use GeoJSON
+/// sources. The live arrow moves locally over the flat native surface.
 class MapboxEvMap extends StatefulWidget {
   const MapboxEvMap({super.key, required this.config, required this.onFailed});
 
@@ -53,6 +53,7 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   Timer? _syncTimer;
   bool _syncing = false;
   bool _routeSyncPending = false;
+  int _routeRevision = 0;
   bool _layersDirty = true;
 
   bool _cameraReady = false;
@@ -60,12 +61,15 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   int _cameraRevision = 0;
   bool _reduced = false;
   Timer? _cameraMotion;
+  mb.CameraOptions? _cameraTarget;
+  final _cameraState = ValueNotifier<mb.CameraState?>(null);
 
   void _interruptCamera() {
     _pendingCamera = null;
     _cameraRevision++;
     if (_cameraMotion?.isActive ?? false) {
       _cameraMotion!.cancel();
+      _cameraTarget = null;
       _map?.cancelCameraAnimation().catchError((Object e) {
         debugPrint('EVYAHE map (cancel camera): $e');
       });
@@ -76,18 +80,33 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduced = AppMotion.reduced(context);
-    if (reduced && !_reduced && _cameraReady) {
-      _map?.cancelCameraAnimation().catchError((Object e) {
-        debugPrint('EVYAHE map (cancel camera): $e');
-      });
+    final target = _cameraTarget;
+    if (reduced && !_reduced && target != null) {
+      // Finish only our own move. A finger on the map clears the target.
+      _cameraMotion?.cancel();
+      _cameraTarget = null;
+      unawaited(_finishCamera(target, _cameraRevision));
     }
     _reduced = reduced;
+  }
+
+  Future<void> _finishCamera(mb.CameraOptions target, int revision) async {
+    final map = _map;
+    if (map == null) return;
+    try {
+      await map.cancelCameraAnimation();
+      if (mounted && map == _map && revision == _cameraRevision) {
+        await map.setCamera(target);
+      }
+    } catch (e) {
+      debugPrint('EVYAHE map (finish camera): $e');
+    }
   }
 
   @override
   void didUpdateWidget(MapboxEvMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.config.bottomInset != widget.config.bottomInset) {
+    if (oldWidget.config.insets != widget.config.insets) {
       _placeOrnaments();
     }
     // A simulation tick only changes progress. Avoid encoding every station
@@ -97,7 +116,8 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     final routeChanged =
         old.selectedRoute != next.selectedRoute ||
         !listEquals(old.routes, next.routes);
-    if (old.markers != next.markers || routeChanged) _layersDirty = true;
+    if (routeChanged) _routeRevision++;
+    if (routeChanged || !old.sameMarkerData(next)) _layersDirty = true;
     // Draw a new route alongside the camera move. Only continuous position
     // changes should wait behind the simulation throttle.
     if (routeChanged || (old.progress == null) != (next.progress == null)) {
@@ -116,6 +136,7 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   void dispose() {
     _syncTimer?.cancel();
     _cameraMotion?.cancel();
+    _cameraState.dispose();
     super.dispose();
   }
 
@@ -127,61 +148,84 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   static mb.Point _at(Place p) => _point(p.lat, p.lng);
 
   /// Keeps framed content clear of the floating controls and bottom panel.
-  mb.MbxEdgeInsets _padding() => mb.MbxEdgeInsets(
-    top: MediaQuery.paddingOf(context).top + 90,
-    left: 44,
-    bottom: widget.config.bottomInset + 28,
-    right: 44,
-  );
+  mb.MbxEdgeInsets _padding() {
+    final visible = widget.config.visibleMap(_viewSize);
+    final horizontal = math.min(44.0, visible.width / 4);
+    final vertical = math.min(28.0, visible.height / 4);
+    return mb.MbxEdgeInsets(
+      top: visible.top + vertical,
+      left: visible.left + horizontal,
+      bottom: _viewSize.height - visible.bottom + vertical,
+      right: _viewSize.width - visible.right + horizontal,
+    );
+  }
 
   /// Size of the map view, recorded on each build.
   Size _viewSize = Size.zero;
 
-  /// Web Mercator position of a coordinate in a 512-point world (zoom 0).
-  static Offset _mercator(double lat, double lng) {
-    final s = math.sin(lat.clamp(-85.0, 85.0) * math.pi / 180);
-    return Offset(
-      (lng + 180) / 360 * 512,
-      (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * 512,
-    );
+  Size? _nativeSize;
+  (Rect, double)? _limits;
+
+  bool _current(mb.MapboxMap map, int revision) =>
+      mounted && map == _map && revision == _cameraRevision;
+
+  // Flutter can finish a rotation before the native surface has resized.
+  // Check only on a new size, never for every GPS fix. A touch or a newer
+  // camera command supersedes the wait.
+  Future<void> _waitForSize(mb.MapboxMap map, int revision) async {
+    // Mapbox 3.36's iOS MapInterfaceController.getSize always throws.
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        _nativeSize == _viewSize) {
+      return;
+    }
+    for (final delay in const [0, 32, 64, 128, 256, 512]) {
+      if (delay > 0) await Future<void>.delayed(Duration(milliseconds: delay));
+      if (!_current(map, revision)) return;
+      final mb.Size size;
+      try {
+        size = await map.getSize();
+      } catch (_) {
+        // The Flutter layout is still usable if the platform can't report it.
+        return;
+      }
+      if ((size.width - _viewSize.width).abs() <= 1 &&
+          (size.height - _viewSize.height).abs() <= 1) {
+        _nativeSize = _viewSize;
+        return;
+      }
+    }
   }
 
-  /// A camera showing every point in [points] inside the padded area.
-  mb.CameraOptions? _cameraFor(List<Place> points) {
-    final pad = _padding();
-    final width = _viewSize.width - pad.left - pad.right;
-    final height = _viewSize.height - pad.top - pad.bottom;
-    if (width <= 0 || height <= 0) return null;
-    final xy = [for (final p in points) _mercator(p.lat, p.lng)];
-    final minX = xy.map((o) => o.dx).reduce(math.min);
-    final maxX = xy.map((o) => o.dx).reduce(math.max);
-    final minY = xy.map((o) => o.dy).reduce(math.min);
-    final maxY = xy.map((o) => o.dy).reduce(math.max);
-    // Fit both spans; a single point or a tiny route stops at zoom 16.
-    final zoomX = maxX > minX ? math.log(width / (maxX - minX)) / math.ln2 : 16;
-    final zoomY = maxY > minY
-        ? math.log(height / (maxY - minY)) / math.ln2
-        : 16;
-    final zoom = math.min(math.min(zoomX, zoomY).toDouble(), 16.0);
-    // Back from Mercator to a coordinate for the middle of the box.
-    final cx = (minX + maxX) / 2 / 512, cy = (minY + maxY) / 2 / 512;
-    final lng = cx * 360 - 180;
-    final lat = math.atan(_sinh(math.pi * (1 - 2 * cy))) * 180 / math.pi;
-    return mb.CameraOptions(
-      center: _point(lat, lng),
-      zoom: math.max(zoom, 5.5),
-      padding: pad,
-    );
+  Future<void> _setLimits(mb.MapboxMap map, [RouteCamera? fit]) async {
+    final bounds = fit?.bounds ?? RouteCamera.region;
+    final minZoom = math.min(5.5, fit?.zoom ?? 5.5);
+    final limits = (bounds, minZoom);
+    if (_limits == limits) return;
+    _limits = limits;
+    try {
+      await map.setBounds(
+        mb.CameraBoundsOptions(
+          bounds: mb.CoordinateBounds(
+            southwest: _point(bounds.top, bounds.left),
+            northeast: _point(bounds.bottom, bounds.right),
+            infiniteBounds: false,
+          ),
+          minZoom: minZoom,
+        ),
+      );
+    } catch (_) {
+      if (_limits == limits) _limits = null;
+      rethrow;
+    }
   }
-
-  static double _sinh(double x) => (math.exp(x) - math.exp(-x)) / 2;
 
   Future<void> _move(mb.MapboxMap map, mb.CameraOptions camera) {
     _cameraMotion?.cancel();
     if (_reduced) return map.setCamera(camera);
     // The native call returns when easing starts. Limit gesture cancellation
     // to our own move so later Mapbox zoom and pan gestures run normally.
-    _cameraMotion = Timer(AppMotion.slow, () => _cameraMotion = null);
+    _cameraTarget = camera;
+    _cameraMotion = Timer(AppMotion.slow, () => _cameraTarget = null);
     return map.easeTo(
       camera,
       mb.MapAnimationOptions(duration: AppMotion.slow.inMilliseconds),
@@ -189,20 +233,51 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   }
 
   /// Moves the camera so every point in [points] is visible.
-  Future<void> fitTo(List<Place> points) async {
+  Future<void> fitTo(List<Place> points, {FollowFrame? follow}) async {
     final map = _map;
     if (points.isEmpty) return;
-    _cameraRevision++;
+    final revision = ++_cameraRevision;
     if (!_cameraReady || map == null) {
-      _pendingCamera = () => fitTo(points);
+      _pendingCamera = () => fitTo(points, follow: follow);
       return;
     }
     try {
-      // Computed here: on iOS the plugin's camera-for-coordinates call
-      // throws and the bounds form returns the current zoom unchanged.
-      final camera = _cameraFor(points);
-      if (camera == null || !mounted) return;
-      await _move(map, camera);
+      await _waitForSize(map, revision);
+      if (!_current(map, revision)) return;
+      final fit = RouteCamera.fit(
+        points,
+        _viewSize,
+        widget.config.visibleMap(_viewSize),
+        follow: follow,
+      );
+      if (fit == null) return;
+      await _setLimits(map, fit);
+      if (!_current(map, revision)) return;
+      final target = mb.CameraOptions(
+        center: _at(fit.center),
+        zoom: fit.zoom,
+        bearing: fit.bearing,
+        pitch: 0,
+        padding: mb.MbxEdgeInsets(top: 0, left: 0, bottom: 0, right: 0),
+      );
+      final duration = _reduced ? Duration.zero : AppMotion.slow;
+      await _move(map, target);
+      if (points.length > 1) {
+        // A native resize or iOS route transition may interrupt easeTo
+        // without reporting an error. Verify once, never on GPS updates.
+        await Future<void>.delayed(duration);
+        if (!_current(map, revision)) return;
+        final pixels = await map.pixelsForCoordinates([
+          _at(fit.northWest),
+          _at(fit.southEast),
+        ]);
+        if (!_current(map, revision)) return;
+        final visible = widget.config.visibleMap(_viewSize);
+        final safe = visible.deflate(math.min(24, visible.shortestSide / 5));
+        if (pixels.any((p) => !safe.contains(Offset(p.x, p.y)))) {
+          await _finishCamera(target, revision);
+        }
+      }
     } catch (e) {
       debugPrint('EVYAHE map (fit): $e');
       // A camera that cannot be computed leaves the view where it is.
@@ -212,17 +287,23 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   /// Returns to the driver's position at the default zoom.
   Future<void> recenter() async {
     final map = _map;
-    _cameraRevision++;
+    final revision = ++_cameraRevision;
     if (!_cameraReady || map == null) {
       _pendingCamera = recenter;
       return;
     }
     try {
+      await _waitForSize(map, revision);
+      if (!_current(map, revision)) return;
+      await _setLimits(map);
+      if (!_current(map, revision)) return;
       await _move(
         map,
         mb.CameraOptions(
           center: _at(widget.config.origin),
           zoom: 13.5,
+          bearing: 0,
+          pitch: 0,
           padding: _padding(),
         ),
       );
@@ -236,17 +317,10 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   Future<void> _onMapCreated(mb.MapboxMap map) async {
     _map = map;
     _cameraReady = false;
+    _nativeSize = null;
+    _limits = null;
     try {
-      await map.setBounds(
-        mb.CameraBoundsOptions(
-          bounds: mb.CoordinateBounds(
-            southwest: _point(MapboxConfig.luzonSouth, MapboxConfig.luzonWest),
-            northeast: _point(MapboxConfig.luzonNorth, MapboxConfig.luzonEast),
-            infiniteBounds: false,
-          ),
-          minZoom: 5.5,
-        ),
-      );
+      await _setLimits(map);
       if (!mounted) return;
       await map.setCamera(
         mb.CameraOptions(
@@ -255,8 +329,8 @@ class MapboxEvMapState extends State<MapboxEvMap> {
           padding: _padding(),
         ),
       );
-      // A flat, north-up map: rotation and tilt add little when choosing
-      // stations and only make the route harder to read.
+      // Only live guidance changes bearing. Keep the map flat for the
+      // same position projection while panning and following.
       await map.gestures.updateSettings(
         mb.GesturesSettings(rotateEnabled: false, pitchEnabled: false),
       );
@@ -279,12 +353,22 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   Future<void> _placeOrnaments() async {
     final map = _map;
     if (map == null) return;
-    final bottom = widget.config.bottomInset + 6;
+    final insets = widget.config.insets;
+    final bottom = insets.bottom + 6;
+    final android = defaultTargetPlatform == TargetPlatform.android;
     try {
-      await map.logo.updateSettings(mb.LogoSettings(marginBottom: bottom));
+      await map.logo.updateSettings(
+        mb.LogoSettings(
+          marginBottom: bottom,
+          marginLeft: insets.left + (android ? 4 : 8),
+        ),
+      );
       await map.attribution.updateSettings(
         mb.AttributionSettings(
           marginBottom: bottom,
+          // Android places attribution beside the logo, iOS on the right.
+          marginLeft: insets.left + (android ? 92 : 8),
+          marginRight: insets.right + 8,
           iconColor: AppColors.inkSoft.toARGB32(),
         ),
       );
@@ -388,11 +472,53 @@ class MapboxEvMapState extends State<MapboxEvMap> {
   void _addInteractions(mb.MapboxMap map) {
     if (_interactionsAdded) return;
     _interactionsAdded = true;
-    for (final layer in ['evy-station-dots', 'evy-pin-dots']) {
+    // Layer interactions are registered last so pins and clusters get first
+    // refusal. Read the current configuration, not the one at style load.
+    map.addInteraction(
+      mb.TapInteraction.onMap((gesture) {
+        if (mounted) widget.config.onPick?.call(_placeAt(gesture));
+      }, stopPropagation: false),
+    );
+    map.addInteraction(
+      mb.LongTapInteraction.onMap((gesture) {
+        if (mounted) widget.config.onLongPress?.call(_placeAt(gesture));
+      }),
+    );
+    // Register below pins and clusters. The selected line consumes taps
+    // along shared stretches so a hidden alternative cannot steal them.
+    for (final layer in ['evy-route-alt', 'evy-route']) {
+      map.addInteraction(
+        mb.TapInteraction(mb.FeaturesetDescriptor(layerId: layer), (
+          feature,
+          gesture,
+        ) {
+          if (!mounted) return;
+          final c = widget.config;
+          if (c.onPick != null) {
+            c.onPick!(_placeAt(gesture));
+            return;
+          }
+          final props = feature.properties;
+          if (props['revision'] != _routeRevision || props['sel'] != false) {
+            return;
+          }
+          final index = props['index'];
+          if (index is num && index >= 0 && index < c.routes.length) {
+            c.onSelectRoute?.call(index.toInt());
+          }
+        }),
+      );
+    }
+    for (final layer in [
+      'evy-station-dots',
+      'evy-pin-dots',
+      'evy-queue-badge',
+      'evy-pin-labels',
+    ]) {
       map.addInteraction(
         mb.TapInteraction(
           mb.FeaturesetDescriptor(layerId: layer),
-          (feature, _) => _tapMarker(feature.properties['i']),
+          (feature, _) => _tapMarker(feature.properties['stationId']),
         ),
       );
     }
@@ -404,11 +530,19 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     );
   }
 
-  void _tapMarker(Object? index) {
-    if (index is! num) return;
-    final markers = widget.config.markers;
-    final i = index.toInt();
-    if (i >= 0 && i < markers.length) markers[i].onTap?.call();
+  Place _placeAt(mb.MapContentGestureContext gesture) {
+    final point = gesture.point.coordinates;
+    return Place('', point.lat.toDouble(), point.lng.toDouble());
+  }
+
+  void _tapMarker(Object? stationId) {
+    if (!mounted || stationId is! String) return;
+    for (final marker in widget.config.markers) {
+      if (marker.stationId == stationId) {
+        marker.onTap?.call();
+        return;
+      }
+    }
   }
 
   Future<void> _zoomInto(Map<String?, Object?> geometry) async {
@@ -424,6 +558,7 @@ class MapboxEvMapState extends State<MapboxEvMap> {
         mb.CameraOptions(
           center: _point((c[1] as num).toDouble(), (c[0] as num).toDouble()),
           zoom: state.zoom + 2,
+          padding: _padding(),
         ),
       );
     } catch (e) {
@@ -469,21 +604,24 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     final traveled = selected != null && progress != null
         ? _alongRoute(selected, progress)
         : null;
-    final here = traveled?.last ?? c.origin;
+    final here = c.driverLocation ?? traveled?.last ?? c.origin;
     await _send(_traveled, [
       if (traveled != null && traveled.length > 1)
         _lineFeature(traveled, const {}),
     ]);
-    await _send(_me, [_pointFeature(here, const {})]);
+    await _send(_me, [
+      if (c.driverLocation == null || _cameraState.value == null)
+        _pointFeature(here, const {}),
+    ]);
   }
 
   Future<void> _syncLayers(EvMapView c) async {
+    final revision = _routeRevision;
     final stations = <Map<String, Object?>>[];
     final pins = <Map<String, Object?>>[];
-    for (var i = 0; i < c.markers.length; i++) {
-      final m = c.markers[i];
+    for (final m in c.markers) {
       final props = <String, Object?>{
-        'i': i,
+        if (m.stationId != null) 'stationId': m.stationId,
         'name': m.place.name,
         // The schematic's pale grey disappears on the muted basemap.
         'color': _hex(
@@ -507,7 +645,11 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     await _send(_routes, [
       for (var i = 0; i < c.routes.length; i++)
         if (c.routes[i].length > 1)
-          _lineFeature(c.routes[i], {'sel': i == c.selectedRoute}),
+          _lineFeature(c.routes[i], {
+            'sel': i == c.selectedRoute,
+            'index': i,
+            'revision': revision,
+          }),
     ]);
   }
 
@@ -865,6 +1007,12 @@ class MapboxEvMapState extends State<MapboxEvMap> {
     // before Flutter paints the cover. TextureView composes with that fade.
     textureView: defaultTargetPlatform == TargetPlatform.android ? true : null,
     onMapCreated: _onMapCreated,
+    onCameraChangeListener: (event) {
+      if (!mounted) return;
+      final first = _cameraState.value == null;
+      _cameraState.value = event.cameraState;
+      if (first && widget.config.driverLocation != null) _scheduleSync();
+    },
     onStyleLoadedListener: _onStyleLoaded,
     onMapLoadedListener: onLoaded == null ? null : (_) => onLoaded(),
     onMapLoadErrorListener: _onLoadError,
@@ -875,12 +1023,60 @@ class MapboxEvMapState extends State<MapboxEvMap> {
       ? AndroidMapStartup(buildMap: _buildMap)
       : _buildMap(null);
 
+  Widget _driver(Place fix) => ValueListenableBuilder<mb.CameraState?>(
+    valueListenable: _cameraState,
+    builder: (context, camera, _) {
+      if (camera == null) return const SizedBox.shrink();
+      final coordinates = camera.center.coordinates;
+      final center = Place(
+        '',
+        coordinates.lat.toDouble(),
+        coordinates.lng.toDouble(),
+      );
+      final p = camera.padding;
+      // The Android plugin serializes camera-change events in physical
+      // pixels. iOS reports points, already in Flutter's coordinate space.
+      final density = defaultTargetPlatform == TargetPlatform.android
+          ? MediaQuery.devicePixelRatioOf(context)
+          : 1.0;
+      final pixelCenter =
+          _viewSize.center(Offset.zero) +
+          Offset(p.left - p.right, p.top - p.bottom) / (2 * density);
+      return LiveDriverMarker(
+        fix: fix,
+        signalLost: widget.config.signalLost,
+        size: 36,
+        mapBearing: camera.bearing,
+        project: (point) => RouteCamera.screenPoint(
+          point,
+          center,
+          camera.zoom,
+          camera.bearing,
+          pixelCenter,
+        ),
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
-    _viewSize = MediaQuery.sizeOf(context);
-    return Listener(
-      onPointerDown: (_) => _interruptCamera(),
-      child: _mapWidget,
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        if (_viewSize != constraints.biggest) {
+          _viewSize = constraints.biggest;
+          _nativeSize = null;
+        }
+        return Listener(
+          onPointerDown: (_) => _interruptCamera(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _mapWidget,
+              if (widget.config.driverLocation case final fix?) _driver(fix),
+            ],
+          ),
+        );
+      },
     );
   }
 }

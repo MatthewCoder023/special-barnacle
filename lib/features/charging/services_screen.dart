@@ -49,7 +49,6 @@ class _ServicesScreenState extends State<ServicesScreen> {
 
     return TabPage(
       title: 'Services',
-      subtitle: 'Service and parts directory',
       children: [
         AppCard(
           color: AppColors.cyanLight,
@@ -64,7 +63,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                   children: [
                     Text('Cost comparison', style: text.titleSmall),
                     const Text(
-                      'Home charging, public charging and fuel, per month',
+                      'Monthly costs for home charging, public charging and fuel',
                       style: TextStyle(fontSize: 12.5),
                     ),
                   ],

@@ -66,7 +66,6 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
 
     return TabPage(
       title: 'Community',
-      subtitle: 'Communities, tribes and their events',
       actions: [
         if (onEvents && state.managedGroups.isNotEmpty)
           IconSquare(
@@ -100,8 +99,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
                   const EmptyState(
                     icon: 'community',
                     title: 'No communities yet',
-                    message:
-                        'Open Discover to find a community or tribe to join.',
+                    message: 'Find a community or tribe in Discover.',
                   ),
                 for (final (i, c) in joined.indexed)
                   FadeIn.list(

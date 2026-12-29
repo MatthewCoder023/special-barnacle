@@ -42,7 +42,7 @@ The app's scope follows the approved proposal's six modules (M1 Charging and Rou
 
 ## 2. Runtime modes
 
-Two build-time switches decide what the app does. Both are passed with `--dart-define-from-file`, and both files are git-ignored.
+The two base settings are passed with `--dart-define-from-file`, and both files are git-ignored. The optional [Tesla pilot](tesla-pilot.md) also needs `--dart-define=TESLA_PILOT=true` and server authorization.
 
 | Switch | File and keys | When set | When not set |
 |---|---|---|---|
@@ -51,11 +51,11 @@ Two build-time switches decide what the app does. Both are passed with `--dart-d
 
 Road routing needs both: a signed-in backend session (the Edge Function needs a user) and the server secret `MAPBOX_SERVER_TOKEN` on Supabase. Without either, routes are straight-line estimates and labelled as such.
 
-Sample accounts in sample mode (`SeedData.demoAccountIds`): Mika Santos (member), Rafael Cruz (member, leader of a sample community), Paolo Garcia (guest), Ana Mendoza (service provider), EVyahe Admin (platform administrator). Sample data holds 7 vehicles, 13 stations, 5 providers and 7 communities and tribes.
+Sample sign-in offers Mika Santos (member), Rafael Cruz (community leader), Paolo Garcia (guest) and Ana Mendoza (service provider). The sample administrator stays in the data for attribution and cannot sign in. The console requires an authenticated administrator profile.
 
 ## 3. Repository layout
 
-54 Dart files under `lib/`, 61 tests in 5 files, 9 SQL migrations, 2 Edge Functions.
+The backend has nine base migrations and two base Edge Functions. The optional Tesla pilot adds one migration and two functions.
 
 ```
 lib/
@@ -71,6 +71,8 @@ lib/
     models.dart             all model classes and enums
     seed_data.dart          sample data for sample mode
     place_search.dart       Mapbox Search Box client
+    battery_readings.dart   manual readings, estimates and vehicle observations
+    tesla_pilot.dart        optional Model 3 connection and foreground refresh
     remote/                 remote_store (interface), supabase_store (implementation), row_mapping
   domain/                   rules with no Flutter or network dependency
     charging_rules.dart     range, compatibility, station ranking, range and one-stop trip checks
@@ -80,8 +82,8 @@ lib/
   state/app_state.dart      every record in memory and every user action
   features/                 screens, one folder per area
 supabase/
-  migrations/               9 files, applied in order
-  functions/                fetch-ev-news, mapbox-directions
+  migrations/               base schema and optional Tesla link storage
+  functions/                fetch-ev-news, mapbox-directions, tesla-battery, tesla-callback
   seed.sql                  sample reference data for the live project
   schedule_news.sql         pg_cron job for the news function
 assets/icons/ (46 SVG icons), assets/images/, assets/brand/ (bolt.svg, map_pin.svg)
@@ -105,19 +107,21 @@ Sign-up (`AuthScreen`) asks for email, password (at least 8 characters with lett
 
 `AppState` (`lib/state/app_state.dart`, 1,536 lines) is one `ChangeNotifier`, provided at the root. Screens read it with `context.watch` and `context.select`.
 
-- **Loading.** `refresh()` calls `RemoteStore.load()`, which reads the 27 tables in `remoteTables` and calls the three counting functions in `remoteFunctions` (`member_counts`, `poll_ballots`, `event_attendance`), all in parallel. Each table is fetched in pages of 1,000 rows, ordered by its primary key (`tableKeys` in `row_mapping.dart`), so no table is cut off at the API's row limit. Exceptions (`latestRows`): `notifications` loads the newest 200, `audit_log` the newest 500, `news_articles` the newest 300 by publication date. `status_reports` loads the last 90 days (`statusReportWindow`). `buildSnapshot` (`row_mapping.dart`) folds child rows into parent models: members, join requests and replies into their parents, votes into proposals, RSVPs into events, status reports and check-ins into stations. Concurrent refresh calls share one load.
+- **Loading.** `refresh()` calls `RemoteStore.load()`, which reads the shared `remoteTables` in parallel. It then calls `member_counts`, `poll_ballots` and `event_attendance` in parallel. Only a matching signed-in administrator profile also requests `audit_log`. Supabase row-level security still governs the request. Each table is fetched in pages of 1,000 rows, ordered by its primary key (`tableKeys` in `row_mapping.dart`), so no table is cut off at the API's row limit. Exceptions (`latestRows`): `notifications` loads the newest 200, `audit_log` the newest 500, `news_articles` the newest 300 by publication date. `status_reports` loads the last 90 days (`statusReportWindow`). `buildSnapshot` (`row_mapping.dart`) folds child rows into parent models: members, join requests and replies into their parents, votes into proposals, RSVPs into events, status reports and check-ins into stations. Concurrent refresh calls share one load.
 - **Writing.** Every action changes the in-memory records first, notifies the screens, then queues the write with `_push`. Writes run one at a time in order. If the server refuses one, `syncError` is set, the shell shows it as a toast, and everything reloads so the screen shows what is stored.
 - **Ids.** New records get a UUID v4 generated on the device (`_newId`), so the record has the same id locally and in the database.
 - **Live station data.** While the Route tab is visible, a 60-second timer (`route_screen.dart:90`) calls `refreshStationActivity()`. It reloads all `check_ins` (one per user per station, so the table stays small) and only the `status_reports` filed since the newest one already loaded, minus 5 minutes of overlap. Reports are merged by id, so the overlap adds nothing twice; new reports get their id on the device so the app's own report is recognised too.
 - **Role checks.** Each action checks the role in the app first (for example `canParticipate`, `canManage`, `isAdmin`) so screens hide what a role cannot do. The database checks again with row-level security, so a modified app gains nothing.
 - **Notifications.** With a backend the app never writes notifications; database triggers create them (section 6.4). In sample mode `_notify` adds them locally and applies the recipient's preferences the same way.
-- **Not saved.** The battery level (`batteryPct`, default 62%) lives in memory only and resets on restart.
+- **Battery readings.** `BatteryReadings` uses the local preferences adapter in `supabase_flutter`. Each key identifies the project or sample environment, account and vehicle catalog ID. Sample vehicles use brand, model and type. The latest manual percentage and UTC timestamp stay on the device across sign-out and restart. The battery sheet shows the local date and time. Missing, invalid or future-dated readings fall back to 62% without a timestamp. A delayed read cannot replace a newer edit.
+- **Battery data during a trip.** `AppState.batteryFor` distinguishes manual readings, the planning default, vehicle measurements and trip estimates. Active guidance keeps its planned vehicle and reserve. A fresh observation for that vehicle after departure can lower the distance-based estimate once. Only a confirmed charging stop can raise it. `acceptVehicleUpdate` accepts time-limited observations for the signed-in account and selected model. A manual correction takes priority until a newer measurement arrives. Observations stay in memory and clear on sign-out or account change. The optional Model 3 pilot reads the timestamp of Tesla's cached charge information and rejects data five minutes old or older.
+- **Charging state.** The percentage and charging status have separate timestamps. Plugged in, charging, paused, completed, interrupted and disconnected are distinct states. When status expires it becomes unknown and the last percentage keeps its timestamp. A driver's charging check-in can animate the artwork when there is no newer vehicle status. It never confirms a charge, changes the percentage or completes a stop.
 
 `RemoteStore` (`lib/data/remote/remote_store.dart`) is the only boundary to the backend. Its methods: sign-in, sign-up, sign-out, OAuth, avatar upload and removal, password change, `load`, `loadStationActivity`, `callFunction` (Edge Functions), and generic `insert`, `upsert`, `update`, `delete`. `SupabaseStore._guard` turns every backend error into a `RemoteException` with a readable message (code `42501` becomes "You do not have permission to do that"; Edge Function errors show their `error` field). Tests replace the store with a fake.
 
 ### 4.3 Navigation
 
-`AppShell` (`lib/features/shell/app_shell.dart`) shows five tabs, icons only, with Home always in the middle and shown first. Every tab stays alive; hidden tabs have their tickers switched off.
+`AppShell` (`lib/features/shell/app_shell.dart`) shows five tabs, icons only, with Home always in the middle and shown first. Hidden tabs stay mounted with their tickers switched off. A role refresh preserves the selected module if it is still available. Losing Admin access while viewing the console removes it immediately and returns the user to Home.
 
 | Role | Tabs, left to right |
 |---|---|
@@ -132,13 +136,13 @@ The Home button is larger (54 pt circle with a cyan ring, filled with the brand 
 | Module | Screens and what they do |
 |---|---|
 | Home | `HomeScreen`: EVyahe logo, search, notifications, EV news (Philippines and World tabs when world items exist, featured story, list). `ArticleScreen` shows the feed's headline, image and summary and opens the publisher's page in an in-app browser. `SearchScreen` searches communities, events, stations and providers by name. `NotificationsScreen` |
-| M1 Charging and Routes | `RouteScreen`: full-screen map with three states (browse, route preview, navigation). Browse: destination search, Charge now (best station for the vehicle), Stations (ranked list), Service (nearest verified provider), report a station's status, battery level, safety reserve and charge-to sliders, map options (compatible stations only, range check, trip check, station list). Preview: start point (editable), up to three options, Start. Navigation: next turn, distance and arrival, remaining km, battery, progress, End route. `StationsList`, `StationDetailScreen` (connectors, fee, hours, parking, source, latest status, queue, check-in, reviews, Route here), `RangeCheckScreen`, `TripCheckScreen` (list view of the option the Route tab recommends, from the same planner; Plan this route) |
+| M1 Charging and Routes | `RouteScreen` keeps destination search, Plan trip, recenter and battery/range on the map. Map options groups Charge now, Station list, connector filtering, member reports, Nearest service and the round-trip range check. The battery sheet includes reserve and charge-to settings. Preview shows editable endpoints and up to three routes, with Show entire route and Trip check in the menu. Guidance shows the next turn, arrival time, remaining distance, estimated battery, stop controls and End route. `StationsList` opens `StationDetailScreen` for connectors, fees, hours, parking, source, status, queue, check-in, reviews and Route here. `RangeCheckScreen` checks a return drive. `TripCheckScreen` shares the map's route selection and itinerary. |
 | M2 After Sales Market | `ServicesScreen` (directory by category, cost comparison entry), `ProviderDetailScreen` (details, tribe recommendations, reviews, Route here), `ProviderHomeScreen` for providers (own listings, pending status, feedback) |
 | M3 EV Community | Discussions and Q&A with topics (`DiscussionCard`, `DiscussionDetailScreen`), replies, helpfulness votes, station and provider reviews (`ReviewSection`), verified-owner labels, content reports |
 | M4 Engagement Hub | `CommunitiesScreen` (My groups, Discover by type, Events calendar). `CommunityDetailScreen` with tabs Feed, Tribes (communities only), Polls, Voice, Events, Members, About; approval-based groups show only About to non-members. `CreateCommunityScreen`, `CreateEventScreen`, `EventDetailScreen` (RSVP with vehicle and battery, route check for convoys and drives, planned charging stop), `ProposalDetailScreen` (single or ranked choice), `ConcernCard`, `CompileSummaryScreen`, `SummaryScreen` |
 | M5 Analytics | `CostComparisonScreen` (home, public and fuel cost per month), `InsightsScreen` for leaders (membership, attendance, poll participation, concerns by category and location, station reliability) |
 | M6 Admin | `AdminScreen` with tabs Approvals (communities, provider listings), Verification (owners), Moderation (escalated reports), Reference data, Audit log |
-| Profile | `ProfileScreen` menu: `EditProfileScreen` (name, username, city), photo, `VehicleScreen` (vehicle, charging preferences, ownership verification), `MyActivityScreen` (memberships, activity), `NotificationSettingsScreen`, `PrivacyScreen`, `ChangePasswordScreen`, sign out |
+| Profile | `ProfileScreen` shows the photo, name and email from a matching authenticated session. `EditProfileScreen` edits name, username and city and shows the role and verified ownership as read-only account details. The menu also includes `VehicleScreen` (vehicle, charging preferences, ownership verification), `MyActivityScreen` (memberships, activity), `NotificationSettingsScreen`, `PrivacyScreen`, `ChangePasswordScreen` and sign out. |
 
 ### 4.5 Design system
 
@@ -163,18 +167,22 @@ All rules are plain Dart functions, covered by tests, with no Flutter or network
 ### 5.1 Range and stations (`charging_rules.dart`)
 
 - Remaining range = battery % / 100 × battery kWh ÷ kWh per km. For PHEV and REEV this is electric range only.
+- Driving energy = remaining route km × rated kWh per km, excluding charging losses. Each planned option retains the vehicle used to calculate it. Guidance evaluates the signed arrival percentage at the next stop or destination before clamping displayed battery to 0–100%. Confirmed off-route distance is counted only beyond the route progress covered on rejoining. On replacement, the new starting percentage includes that travel. No automatic estimate writes a manual battery reading.
+- During live guidance, a confirmed detour or a lower battery reading can trigger a check of the remaining journey when a BEV is projected to miss its reserve. Forward progress toward an unavailable stop can also trigger a check. Guidance stays active while the planner checks roads, station compatibility and unresolved stops. A lower reading during the check supersedes its result. Location loss, an off-route event, a stop decision or ending the drive invalidates the pending check. Failure keeps the current route and exposes Retry.
 - Estimated road distance = straight-line (haversine) × 1.3. Estimated time = road km ÷ 35 km/h.
 - Compatible = the station has at least one connector type the vehicle has.
 - Station condition comes from the latest status report in the last 24 hours: working, not working, or no recent report.
 - Queue: check-ins expire after 2 hours; "waiting" counts active check-ins that are not charging.
-- Ranking (`compare`): condition (working, unknown, not working), then no queue before a queue, then travel time in whole minutes, then the newer report, then higher power.
-- Recommendation: compatible stations within half the range in a straight line, the six nearest, those passing a round trip by estimated road distance, up to five, best first. If none passes, the nearest compatible station reachable one way is the fallback.
-- Range check: passes when range ≥ 2 × road distance.
+- Station ranking uses condition, absence of a reported queue, travel time in whole minutes, report recency and the strongest matching plug.
+- Charge now and post-arrival checks consider the six nearest sites with positive, finite compatible power and no recent outage. Charge now ranks up to five that retain the reserve after a round trip. The fallback is the closest site reachable one way with the reserve.
+- The round-trip check compares the signed projected battery after twice the estimated road distance against the selected reserve. It distinguishes using the reserve from exceeding electric range. Only displayed battery percentages are clamped.
 - Trips with charging stops are not planned here; Trip check and the Route tab both use `RouteService` (5.2 and 5.3).
 
 ### 5.2 Route options (`route_planner.dart`, `EstimatedRouteService`)
 
 Used by the Route tab and by Trip check. Inputs: start, destination, vehicle, battery %, stations, charge-to % (profile, default 80, range 50–100) and safety reserve % (profile, default 10, range 0–30).
+
+The preview and Mapbox shortlist use `RouteComparison` to assess each feasible itinerary from its own projected arrival percentage. `OnwardCheck` assumes the same distance back without another charge and estimates access to chargers from the destination when necessary. Within each routing source, a known shortfall on both the return and charger checks ranks behind an option that preserves the reserve. An empty directory or incomplete battery projections do not change the ranking. Onward advice never disables a valid outbound trip or adds waypoints to live guidance.
 
 1. Usable distance = range at (battery − reserve).
 2. If the direct trip fits, options are Direct, then up to two optional top-ups (by status, by power). Optional top-ups must be at least max(3 km, 10% of the trip) from both ends.
@@ -207,12 +215,13 @@ Used when signed in to the backend. It takes the estimator's options, sends each
 | `20261130000007_server_notifications_and_guards.sql` | 12 notification triggers, `guard_vote`, `guard_rsvp`, `announcements.event_id`; clients can no longer insert notifications |
 | `20261130000008_api_usage.sql` | enables pg_cron if needed; `api_usage` (no client access), `prune_api_usage()`, cron job `prune-api-usage` |
 | `20261205000009_report_status_on_insert.sql` | a new content report must start as `open` (inside a community) or `escalated` (no community) |
+| `20261228000010_tesla_pilot.sql` | optional service-only link storage and automatic unlink on vehicle change |
 
 The live project's migration history has 10 entries: the avatar select policy was applied there as a separate migration `avatar_read_policy`, while the repository keeps it at the end of `20261117000005_profile_settings.sql`. The resulting database is the same. The `create extension if not exists pg_cron` line was added to migration 8 in the repository after it had been applied; it changes nothing on the live project, where pg_cron was already on.
 
 ### 6.2 Tables
 
-29 tables in `public`, all with row-level security on.
+The 29 base tables and the optional `tesla_pilot_links` table use row-level security. The mobile app never queries the link table.
 
 | Area | Tables |
 |---|---|
@@ -238,7 +247,7 @@ Helper functions (all `SECURITY DEFINER`, callable by signed-in users only): `is
 | Signed out | nothing; every policy is `to authenticated` |
 | Guest | read; join open groups; report content (new reports start `open`, or `escalated` for reviews); no posting, reviewing, voting, RSVPs, status reports or check-ins |
 | Member | everything a guest can, plus post discussions and replies in their groups, review, vote helpful, vote in polls while open, file and support concerns, RSVP, report status, check in, create communities (pending approval) |
-| Leader, officer | in their own group: admit and remove members, announce and pin, create and edit events, open and close polls, publish summaries, review reports, create tribes; only the leader assigns officers |
+| Leader, officer | Manage members, announcements, events, polls, summaries, open reports and tribes in their own group. Only leaders assign officers. Escalated reports go to platform administrators. |
 | Provider | add and edit their own listings (always pending until approved) |
 | Admin | approve communities and listings, verify owners, final moderation, maintain reference data, audit log |
 
@@ -269,7 +278,7 @@ Because of `notify_request_declined`, approving a join request must insert the m
 
 ### 6.5 Edge Functions
 
-Both are deployed with JWT verification on: `fetch-ev-news` version 2, `mapbox-directions` version 3.
+The base functions were deployed with JWT verification enabled. The optional `tesla-battery` function authenticates the caller and verifies the selected model before reading or updating a link. The browser-only `tesla-callback` exchanges a single-use state and authorization code for an encrypted link. See [pilot setup and validation](tesla-pilot.md).
 
 **`mapbox-directions`** (`supabase/functions/mapbox-directions/index.ts`)
 - Request: `POST {"routes": [[[lng, lat], ...], ...]}`, 1–3 routes of 2–25 points, every point inside Luzon (west 116.9, south 12.3, east 124.6, north 18.7).
@@ -280,7 +289,7 @@ Both are deployed with JWT verification on: `fetch-ev-news` version 2, `mapbox-d
 
 **`fetch-ev-news`** (`supabase/functions/fetch-ev-news/index.ts`)
 - Reads enabled `news_sources`, fetches each feed (15 s timeout), keeps items up to 30 days old, at most 15 per source, and for general motoring feeds only items matching EV terms. Stores headline, summary (up to 300 characters), image link, source and date; upserts on URL; deletes articles older than 45 days.
-- Refuses to run within 30 minutes of the last fetch, because anyone holding the public key could call it.
+- Checks a dedicated scheduled-job secret or a verified user token and the matching administrator profile before accessing the feed. Skips duplicate runs within 30 minutes. See the [deployment order](../README.md#ev-news).
 
 ### 6.6 Scheduled jobs and extensions
 
@@ -297,10 +306,25 @@ One public bucket, `avatars`: 2 MB limit, JPEG, PNG, WebP and HEIC. Each user wr
 
 ## 7. Maps, search and location
 
-- **Map** (`mapbox_ev_map.dart`): Mapbox Standard style with the `basemap` set to day, faded theme, no 3D objects or transit labels; camera limited to Luzon; rotation and pitch off. EVyahe draws everything from five GeoJSON sources added as raw style JSON: `evy-stations` (clustered, radius 44, until zoom 11), `evy-routes`, `evy-traveled`, `evy-pins`, `evy-me`. Layers: alternative routes (cyan, 40%), selected route (cyan on a white casing), travelled part (navy, 55%), clusters (navy), station rings (white with a ring in the condition color; dimmed when incompatible), queue badge (navy, from zoom 10), the navy destination pin (rendered from `map_pin.svg` at load), start and stop dots, labels, and the driver's position. Updates are coalesced to one every 66 ms and unchanged sources are not resent. The fit to a route is computed in Dart because the plugin's camera helpers fail on iOS. If the style fails to load, `EvMapView` switches to the schematic map for the rest of the session.
+- **Map** (`mapbox_ev_map.dart`) uses Mapbox Standard with the day preset, faded theme, no 3D objects or transit labels, and a camera limited to Luzon. Gesture rotation and pitch are disabled. The five GeoJSON sources are `evy-stations` (clustered, radius 44, until zoom 11), `evy-routes`, `evy-traveled`, `evy-pins`, `evy-me`. The layers draw alternative routes (cyan, 40%), selected route (cyan on a white casing), travelled part (navy, 55%), clusters (navy), station rings (white with a ring in the condition color; dimmed when incompatible), queue badge (navy, from zoom 10), the navy destination pin (rendered from `map_pin.svg` at load), start and stop dots, labels, and the driver's position outside live guidance or while waiting for the first native camera event. GeoJSON updates are coalesced to one every 66 ms and unchanged sources are not resent. The fit to a route is computed in Dart because the plugin's camera helpers fail on iOS. If the style fails to load, `EvMapView` switches to the schematic map for the rest of the session.
+- **Live camera** uses `FollowFrame` to face the direction of travel, widen with speed and tighten within 250 m of a maneuver, charging stop or destination. `DriverFix` carries the validated position, timestamp and optional movement data. GPS course takes priority when moving. The fallback uses displacement beyond both accuracy radii, with an 8 m minimum. The marker interpolates between display positions over 250 ms, using the current map bearing and camera center. Reduced motion, signal recovery and long gaps skip interpolation. Pan or pinch suspends following until **Resume following**. Previews and simulations use north-up framing.
+- **Road matching** runs locally in `RouteCorridor.matchDrive` against the selected route. It considers segments within 60 m, recent progress, a fresh direction of travel and the distance possible between timed GPS fixes. A course held at a stop cannot select a return lane. Phone and CarPlay share `NavigationSession.driverPosition`. Alignment is limited to 8–18 m depending on reported accuracy and requires a course difference within 60° when moving direction is known. The session retains the raw fix for deviation, charging and new route requests. Charging station searches use a separate nearest-point projection.
+- **Turn distances** use the current leg. The `mapbox-directions` adapter starts each leg at the cumulative distance of the preceding legs so missing steps and rounding errors cannot shift subsequent legs. The Flutter client prioritizes pending maneuvers over rounded arrival cues. The app uses the existing Directions response shape and makes no extra requests for matching.
 - **Search** (`place_search.dart`): Mapbox Search Box `/forward` with the public token, `country=PH`, the Luzon box, proximity to the driver, up to 8 results, after 3 characters and a 450 ms pause. Results outside Luzon are dropped. Failures return no results, so local matches still show.
-- **Location** (`device_location.dart`): permission is asked the first time the Route tab is shown, not at launch. Positions stream at high accuracy every 25 m. Outside Luzon, or without permission, the app uses a fixed point, Poblacion, Makati (14.5650, 121.0300), and says why on screen.
-- **Navigation view**: with a road route and a live position, progress follows the device (it never moves backwards on GPS jitter) and the banner shows the next Mapbox instruction. Otherwise a 26-second simulated drive runs and is labelled "Simulated". There is no voice guidance or re-routing.
+- **Location** uses the existing permission flow on the first visit to Route. The movement filter is 5 m for guidance and 25 m for browsing and simulation. Outside Luzon or without permission, the map uses Poblacion, Makati (14.5650, 121.0300) as a preview point.
+- **GPS accuracy** checks coordinates and requires reported horizontal accuracy above zero and at most 60 m. `DeviceLocation` ignores duplicate and older timestamps across stream restarts, samples over 2 seconds in the future, and samples older than 30 seconds when browsing or 10 seconds during guidance. Within a 30-second window, guidance also rejects jumps beyond 70 m/s plus both reported accuracy radii. These are filtering thresholds to validate on physical devices.
+- **Signal recovery** requests a single high-accuracy position after 12 seconds of silence in guidance or 20 seconds for a preview or missing first fix. A fresh stationary measurement keeps guidance active. The check times out after 8 seconds. A failure freezes guidance at the last good location. If a stream closes during preview or guidance, the app retries after 2, 5 and 15 seconds without requesting permission again. While hidden, only a live drive with native background support keeps these checks. Simulation and sign-out cancel them. A later result cannot supersede a newer stream update. The regression tests in `test/gps_reliability_test.dart` use a controlled clock and synthetic GPS fixes.
+- **Start Navigation** follows the device on an eligible road route and shows the next Mapbox instruction. When blocked, the primary control shows readiness or a recovery action. **Map options → Simulate drive** explicitly starts a labelled preview independent of GPS. Confirmed deviations during live guidance trigger a road calculation from the latest GPS position. The app keeps the old route until a feasible replacement matches the driver's location. Rejoining, losing GPS or ending the drive invalidates pending results. Visual guidance remains available if speech fails.
+- **Background navigation** uses `ph.evyahe/background_navigation` and one existing geolocator stream. Only a signed-in live drive with location access can start it in the foreground. The native hosts receive the turn, distance and trip summary from Flutter. They do not receive the route geometry or account details. Changed turns and pauses publish immediately. Other changes are limited to four-second intervals or one second within 150 m. Native displays use a 30-second expiry to suppress outdated guidance. Ending the trip, arrival, permission loss, sign-out and disposal release background resources. Route previews and simulations never start a service.
+- **Android** promotes `NavigationService` to a [location foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#location) during the drive. Its single navigation notification respects lock-screen privacy. The app requests [notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission) on Android 13+ on the first eligible drive. A refusal leaves GPS and voice available. No always-on location grant is requested.
+- **iOS** enables [background location updates](https://developer.apple.com/documentation/corelocation/cllocationmanager/allowsbackgroundlocationupdates) and the location indicator only for guidance. The Runner background modes cover location and spoken audio. The [Live Activity](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities) uses the embedded `DriveActivity` extension on iOS 16.2+. Sign the extension bundle `ph.evyahe.evyahe.DriveActivity` with the same team as Runner for device builds. On earlier systems or with Live Activities disabled, spoken guidance works independently.
+- **Reroute recovery** ignores fixes with a measured speed below 1 m/s when confirming a deviation. A transient failure permits one automatic retry per deviation after the 30-second request cooldown and at least 50 m of further movement from the failure position. Manual retry remains available.
+- **Traffic updates** use the existing Mapbox Directions function on accepted live GPS updates more than 100 m from the next stop or destination. The interval is five minutes, shortened to three when progress falls at least 90 seconds behind. Only matching remaining geometry and leg distances can update driving times. The app accounts for travel during the request, keeps planned charging time and ignores stale replies. A timeout after 12 seconds leaves the existing estimates in use.
+- **Charging stops during navigation** use the active route's leg distances. A live stop becomes actionable up to 15 m before the waypoint after the preceding turn. The arrival window extends 50 m past the waypoint to tolerate drift. An off-road fix within 45 m of the station can also match after an approach within 150 m along the route. The stop sheet shares the battery artwork and links to the existing queue. Only explicit confirmation saves the reading for the active trip's vehicle. Skipping or passing a stop never grants planned energy. The remaining trip uses the same road planner, route validation, timeout and late-response protection as rerouting. It excludes resolved stations for the rest of the drive.
+- **Voice guidance** uses the shared navigation session. `RouteAnnouncement` selects the next turn, charging stop or destination from the same progress used by the banner. New maneuvers are spoken once, with reminders at 500 m and 80 m when the previous cue was sufficiently far away. A GPS jump triggers only the current prompt. A suspect off-route fix stops the old instruction immediately. Confirmed reroutes, loss of location and recovery have separate announcements.
+- **Speech playback** uses the Flutter method channel `ph.evyahe/navigation_voice`. The native handlers in `ios/Runner/NavigationVoice.swift` and `android/app/src/main/kotlin/ph/evyahe/evyahe/NavigationVoice.kt` replace pending instructions using AVSpeechSynthesizer and Android TextToSpeech. Speech is enabled by default during live drives, including while locked. Tap the banner to repeat a cue or the speaker to toggle mute. Mute is session-local. Simulations and trip reviews stay silent.
+- **Audio interruptions** use [Android audio focus](https://developer.android.com/media/optimize/audio-focus) and the [iOS voice prompt audio session](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/voiceprompt). A prompt can temporarily lower other audio. On transient loss the native host stops playback and keeps only the latest pending reply. A system recommendation to resume returns `refresh`. If focus is unavailable or the wait reaches 30 seconds, `busy` allows a retry after eight seconds. Both require a new position for the same live drive. A new turn, approach reminder or manual repeat can take priority. An explicit stop, permanent loss or unplug event cancels the pending prompt. The existing retry control handles speech engine failures.
+- **Voice checks** cover focus recovery, missed turns, GPS loss, lock and unlock, mute, manual repeat and trip cleanup in `test/gps_reliability_test.dart` and `test/route_motion_test.dart`. Native iOS tests cover device removal, audio reset and resumption decisions. For physical validation, interrupt an instruction with a call, pass the turn and reconnect audio with the phone locked. Verify the current cue, other audio levels, the speaker control and that ending a drive prevents speech from resuming.
 
 ## 8. Configuration and secrets
 
@@ -311,9 +335,10 @@ One public bucket, `avatars`: 2 MB limit, JPEG, PNG, WebP and HEIC. Each user wr
 | `MAPBOX_SERVER_TOKEN` | Supabase Edge Function secrets | no |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | provided to Edge Functions by Supabase | no |
 | Legacy anon key in the news schedule | `cron.job` command on the live database | no (placeholder in `schedule_news.sql`) |
+| Dedicated news job credential | Vault `news_cron_secret` and Edge Function secret `NEWS_CRON_SECRET` | no |
 | OAuth redirect | `ph.evyahe.evyahe://login-callback` (iOS URL scheme and Android intent filter) | yes |
 | Bundle id | `ph.evyahe.evyahe` on iOS and Android | yes |
-| Permissions | iOS: location when in use, photo library. Android: internet, fine and coarse location | yes |
+| Permissions | iOS location when in use and photo library. Android internet, fine and coarse location, location foreground service and notifications | yes |
 
 ## 9. Build, test and verify
 
@@ -364,7 +389,7 @@ Found in this review and verified against the code and the live project. Finding
 | 8 | The live migration history (now 10 entries) differs from the repository (9 files) by the separate `avatar_read_policy` entry | Open | Database matches; repair the history with the Supabase CLI if a tool reports drift |
 | 9 | New provider listings take the provider's device location as the business location | Open | `app_state.dart` `saveListing`; geocode the address or let the provider place the pin |
 | 10 | The reserve and charge-to sliders save on every step while dragging | Open | `route_screen.dart` battery sheet; save on drag end |
-| 11 | The battery level is not saved | Open | `AppState.batteryPct` resets to 62% on launch; store it on the device |
+| 11 | Battery persistence | Resolved | Local readings are scoped to the account and selected vehicle model. |
 | 12 | `stations_near_line()` is unused and its comment still mentions the Google Routes API | Open | `20261116000001_schema.sql:350`; the stale comment in `charging_rules.dart` was corrected with finding 2 |
 | 13 | The 12 role and counting helpers are callable through `/rest/v1/rpc` by signed-in users (security advisor warning 0029) | By design | Each answers only about the caller or returns what the caller may see; no change |
 
@@ -372,8 +397,7 @@ Found in this review and verified against the code and the live project. Finding
 
 - Photo and document upload for concerns and ownership proof (verification records a request only).
 - Google and Apple sign-in providers (code present, providers off).
-- Voice guidance and automatic re-routing in navigation.
 - Real station, vehicle and provider datasets: all current data is sample data marked "Sample data".
 - Vehicle records and the platform-wide analytics dashboard (M5).
 - Privacy preferences (hide vehicle, hide name on station reports) are applied by the app only; profiles remain readable to signed-in users at the database level.
-- Android build verification on this machine.
+- Physical-device validation of locked navigation, including audio interruptions, power saving, network loss and long drives.

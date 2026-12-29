@@ -32,7 +32,6 @@ class ProviderHomeScreen extends StatelessWidget {
 
     return TabPage(
       title: 'My listings',
-      subtitle: 'Service and parts directory',
       actions: [
         IconSquare(
           icon: 'notifications',
@@ -81,7 +80,7 @@ class ProviderHomeScreen extends StatelessWidget {
           const EmptyState(
             icon: 'store',
             title: 'No listings yet',
-            message: 'Add your shop or service so EV owners can find it.',
+            message: 'List your shop or service.',
           ),
         for (final (i, p) in listings.indexed)
           FadeIn.list(
@@ -156,7 +155,6 @@ class ProviderHomeScreen extends StatelessWidget {
           const EmptyState(
             icon: 'chat',
             title: 'No feedback yet',
-            message: 'Reviews from members on your listings appear here.',
           ),
         for (final r in reviews.take(5))
           Padding(

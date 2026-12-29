@@ -196,9 +196,7 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
           EmptyState(
             icon: 'chat',
             title: 'No replies yet',
-            message: canReply
-                ? 'Be the first to answer.'
-                : 'Members of this group can reply.',
+            message: canReply ? null : 'Only group members can reply.',
           ),
         for (final (i, r) in replies.indexed)
           FadeIn.list(

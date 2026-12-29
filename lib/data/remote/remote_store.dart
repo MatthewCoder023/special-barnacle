@@ -62,6 +62,9 @@ abstract class RemoteStore {
   /// Id of the signed-in user, or null when signed out.
   String? get userId;
 
+  /// Private to the current authentication session, never a public profile field.
+  String? get userEmail;
+
   Future<void> signIn(String email, String password);
 
   /// Registers an account. Returns true when the user is signed in straight
@@ -81,7 +84,7 @@ abstract class RemoteStore {
   Future<Set<String>> oauthProviders();
 
   /// Starts sign-in with [provider] in the browser. The session arrives
-  /// later through [signedIn].
+  /// later through [sessionChanges].
   Future<void> signInWithOAuth(String provider);
 
   /// Stores the user's profile photo and returns its public link.
@@ -93,8 +96,8 @@ abstract class RemoteStore {
   /// an unlocked phone cannot change it without knowing it.
   Future<void> changePassword(String current, String next);
 
-  /// Fires whenever a session starts, including after an OAuth redirect.
-  Stream<void> get signedIn;
+  /// Fires when the authenticated account signs in, switches or signs out.
+  Stream<void> get sessionChanges;
 
   /// Loads every record the signed-in user is allowed to see.
   Future<RemoteSnapshot> load();

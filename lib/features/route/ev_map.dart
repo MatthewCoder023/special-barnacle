@@ -3,11 +3,14 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/config/mapbox_config.dart';
+import '../../core/location/device_location.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/basics.dart';
 import '../../data/models.dart';
+import 'live_driver_marker.dart';
 import 'mapbox_ev_map.dart';
+import 'route_camera.dart';
 
 enum MarkerKind { station, stop, destination }
 
@@ -19,6 +22,7 @@ class MapMarker {
     this.tone = Tone.cyan,
     this.dim = false,
     this.badge,
+    this.stationId,
     this.onTap,
   });
 
@@ -31,6 +35,9 @@ class MapMarker {
 
   /// Short count shown on the pin, such as the number of drivers waiting.
   final String? badge;
+
+  /// Native tap events can outlive a filter change or a station refresh.
+  final String? stationId;
   final VoidCallback? onTap;
 }
 
@@ -50,26 +57,78 @@ class EvMapView extends StatefulWidget {
     required this.markers,
     this.routes = const [],
     this.selectedRoute = 0,
+    this.onSelectRoute,
     this.progress,
-    this.bottomInset = 0,
+    this.driverLocation,
+    this.signalLost = false,
+    this.insets = EdgeInsets.zero,
+    this.onPick,
+    this.onLongPress,
+    this.onFallback,
   });
 
-  /// The driver's location.
+  /// Single taps select coordinates only while the picker is open.
+  final ValueChanged<Place>? onPick;
+  final ValueChanged<Place>? onLongPress;
+  final VoidCallback? onFallback;
+
+  /// Map reference point. Keep it fixed while following an active drive.
   final Place origin;
+
+  /// Live marker, aligned to the road only for a close, credible match.
+  final Place? driverLocation;
+  final bool signalLost;
   final List<MapMarker> markers;
+
+  /// Compare the data sent to Mapbox. Position updates rebuild tap handlers,
+  /// which the map reads directly from the latest widget when a pin is tapped.
+  bool sameMarkerData(EvMapView other) {
+    if (identical(markers, other.markers)) return true;
+    if (markers.length != other.markers.length) return false;
+    for (var i = 0; i < markers.length; i++) {
+      final a = markers[i], b = other.markers[i];
+      if (a.kind != b.kind ||
+          a.stationId != b.stationId ||
+          a.place.lat != b.place.lat ||
+          a.place.lng != b.place.lng ||
+          a.place.name != b.place.name ||
+          a.tone != b.tone ||
+          a.badge != b.badge ||
+          a.dim != b.dim) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   /// Route lines, each a list of points.
   final List<List<Place>> routes;
   final int selectedRoute;
+  final ValueChanged<int>? onSelectRoute;
 
   /// Position along the selected route from 0 to 1, while navigating.
   final double? progress;
 
-  /// Height covered by the bottom panel, so the map centers above it.
-  final double bottomInset;
+  /// Map area covered by the controls, safe areas and trip panel.
+  final EdgeInsets insets;
+  double get bottomInset => insets.bottom;
+
+  /// The previous orientation's measurements can survive for one frame.
+  /// Keep a valid camera viewport even while the new panels are laid out.
+  Rect visibleMap(Size size) {
+    final left = math.min(insets.left, size.width * 0.25);
+    final top = math.min(insets.top, size.height * 0.5);
+    return Rect.fromLTRB(
+      left,
+      top,
+      math.max(left + size.width * 0.2, size.width - insets.right),
+      math.max(top + size.height * 0.1, size.height - insets.bottom),
+    );
+  }
 
   /// True when this map shows Mapbox tiles rather than the schematic grid.
-  static bool get usesMapbox => MapboxConfig.isConfigured;
+  static bool get usesMapbox =>
+      MapboxConfig.isConfigured && !EvMapViewState._mapboxFailed;
 
   @override
   State<EvMapView> createState() => EvMapViewState();
@@ -83,12 +142,23 @@ class EvMapViewState extends State<EvMapView> {
   /// schematic map takes over for the rest of the session.
   static bool _mapboxFailed = false;
 
-  bool get _useMapbox => EvMapView.usesMapbox && !_mapboxFailed;
+  bool get _useMapbox => EvMapView.usesMapbox;
 
   /// Moves the camera so every point in [points] is visible.
   void fitTo(List<Place> points) => _useMapbox
       ? _mapbox.currentState?.fitTo(points)
       : _schematic.currentState?.fitTo(points);
+
+  void follow(double? nextKm) {
+    final fix = widget.driverLocation;
+    if (fix == null) return;
+    final frame = FollowFrame(fix, nextKm);
+    if (_useMapbox) {
+      _mapbox.currentState?.fitTo([fix], follow: frame);
+    } else {
+      _schematic.currentState?.fitTo([fix], follow: frame);
+    }
+  }
 
   /// Returns to the driver's position at the default zoom.
   void recenter() => _useMapbox
@@ -104,6 +174,7 @@ class EvMapViewState extends State<EvMapView> {
         onFailed: () {
           if (!mounted) return;
           setState(() => _mapboxFailed = true);
+          widget.onFallback?.call();
         },
       );
     }
@@ -134,6 +205,7 @@ class _SchematicMapState extends State<_SchematicMap>
     duration: AppMotion.slow,
   );
   double _fromPpk = 26, _toPpk = 26;
+  double _bearing = 0, _fromBearing = 0, _toBearing = 0;
   Offset _fromPan = Offset.zero, _toPan = Offset.zero;
   Size _size = Size.zero;
   bool _gesturing = false;
@@ -154,7 +226,14 @@ class _SchematicMapState extends State<_SchematicMap>
       final t = AppMotion.move.transform(_fly.value);
       setState(() {
         _ppk = _fromPpk + (_toPpk - _fromPpk) * t;
-        _pan = Offset.lerp(_fromPan, _toPan, t)!;
+        _bearing = _fromBearing + DriverFix.turn(_fromBearing, _toBearing) * t;
+        // Interpolate both offsets in the same orientation so a turn
+        // doesn't swing the driver around the origin of the entire trip.
+        if (t == 1) _bearing = _toBearing;
+        _pan = rotateOffset(
+          Offset.lerp(_fromPan, _toPan, t)!,
+          _toBearing - _bearing,
+        );
       });
     });
   }
@@ -172,13 +251,31 @@ class _SchematicMapState extends State<_SchematicMap>
     if (widget.config.markers != oldWidget.config.markers) {
       _pins = _buildPins();
     }
-    final delta = widget.config.bottomInset - oldWidget.config.bottomInset;
-    if (delta == 0 || _reduced) return;
+    final delta = _mapCenter(oldWidget.config) - _center;
+    // Keep the tapped coordinate under the finger when the picker replaces
+    // the preview or when a longer pin label wraps onto another line.
+    if (widget.config.onPick != null || oldWidget.config.onPick != null) {
+      if (delta != Offset.zero ||
+          widget.config.origin != oldWidget.config.origin) {
+        _fly.stop();
+        _pan +=
+            delta -
+            rotateOffset(_world(oldWidget.config.origin), -_bearing) * _ppk;
+      }
+      return;
+    }
+    if (delta == Offset.zero || _reduced) return;
     // Changing the visible map area moves its center. Start at the previous
     // screen position so fitting the route doesn't begin with a jump.
     final targetPan = _fly.isAnimating ? _toPan : _pan;
-    _pan += Offset(0, delta * _centerFraction);
-    if (!_gesturing) _flyTo(_fly.isAnimating ? _toPpk : _ppk, targetPan);
+    _pan += delta;
+    if (!_gesturing) {
+      _flyTo(
+        _fly.isAnimating ? _toPpk : _ppk,
+        targetPan,
+        bearing: _fly.isAnimating ? _toBearing : _bearing,
+      );
+    }
   }
 
   @override
@@ -196,16 +293,48 @@ class _SchematicMapState extends State<_SchematicMap>
     -(p.lat - widget.config.origin.lat) * _ky,
   );
 
-  static const _centerFraction = 0.52;
-  Offset get _center => Offset(
-    _size.width / 2,
-    (_size.height - widget.config.bottomInset) * _centerFraction,
-  );
+  Offset _mapCenter(EvMapView config) => config.visibleMap(_size).center;
+  Offset get _center => _mapCenter(widget.config);
 
-  Offset _screen(Place p) => _center + _pan + _world(p) * _ppk;
+  // Hit test the same projected segments the painter uses. Where two
+  // lines coincide, the selected route is drawn on top and wins the tap.
+  void _tapLine(Offset tap, List<List<Offset>> lines) {
+    var best = 14.0 * 14.0;
+    int? hit;
+    for (final (i, line) in lines.indexed) {
+      for (var j = 1; j < line.length; j++) {
+        final from = line[j - 1];
+        final segment = line[j] - from;
+        final delta = tap - from;
+        if (segment.distanceSquared == 0) continue;
+        final t =
+            ((delta.dx * segment.dx + delta.dy * segment.dy) /
+                    segment.distanceSquared)
+                .clamp(0.0, 1.0);
+        final distance = (delta - segment * t).distanceSquared;
+        if (distance < best ||
+            (distance == best && i == widget.config.selectedRoute)) {
+          best = distance;
+          hit = i;
+        }
+      }
+    }
+    if (hit != null && hit != widget.config.selectedRoute) {
+      widget.config.onSelectRoute?.call(hit);
+    }
+  }
+
+  Offset _screen(Place p) =>
+      _center + _pan + rotateOffset(_world(p), -_bearing) * _ppk;
+
+  Place _placeAt(Offset local) {
+    final km = rotateOffset(local - _center - _pan, _bearing) / _ppk;
+    final origin = widget.config.origin;
+    return Place('', origin.lat - km.dy / _ky, origin.lng + km.dx / _kx);
+  }
 
   /// Moves the camera so every point in [points] is visible.
-  void fitTo(List<Place> points) {
+  void fitTo(List<Place> points, {FollowFrame? follow}) {
     if (points.isEmpty || _size == Size.zero) return;
     final w = [for (final p in points) _world(p)];
     final minX = w.map((o) => o.dx).reduce(math.min);
@@ -214,28 +343,44 @@ class _SchematicMapState extends State<_SchematicMap>
     final maxY = w.map((o) => o.dy).reduce(math.max);
     final spanX = math.max(maxX - minX, 1.5);
     final spanY = math.max(maxY - minY, 1.5);
-    final usableH = (_size.height - widget.config.bottomInset) * 0.62;
+    final visible = widget.config.visibleMap(_size);
+    final usableH = visible.height * 0.62;
     final ppk = math
-        .min((_size.width - 110) / spanX, usableH / spanY)
-        .clamp(1.5, 300.0)
+        .min(
+          math.max(visible.width - 110, visible.width / 2) / spanX,
+          usableH / spanY,
+        )
+        .clamp(0.01, 300.0)
         .toDouble();
     final mid = Offset((minX + maxX) / 2, (minY + maxY) / 2);
-    _flyTo(ppk, -mid * ppk);
+    if (follow == null) {
+      _flyTo(ppk, -mid * ppk);
+      return;
+    }
+    final scale = (ppk * math.pow(2, follow.zoom - 16)).clamp(0.01, 300.0);
+    final pan =
+        follow.anchor(visible) -
+        visible.center -
+        rotateOffset(mid, -follow.bearing) * scale;
+    _flyTo(scale, pan, bearing: follow.bearing);
   }
 
   /// Returns to the driver's position at the default zoom.
   void recenter() => _flyTo(26, Offset.zero);
 
-  void _flyTo(double ppk, Offset pan) {
+  void _flyTo(double ppk, Offset pan, {double bearing = 0}) {
     if (_gesturing) return;
     _fly.stop();
     _fromPpk = _ppk;
-    _fromPan = _pan;
+    _fromBearing = _bearing;
+    _toBearing = bearing;
+    _fromPan = rotateOffset(_pan, _fromBearing - _toBearing);
     _toPpk = ppk;
     _toPan = pan;
     if (_reduced) {
       setState(() {
         _ppk = ppk;
+        _bearing = bearing;
         _pan = pan;
       });
     } else {
@@ -279,6 +424,16 @@ class _SchematicMapState extends State<_SchematicMap>
             : _screen(widget.config.origin);
 
         return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: widget.config.onPick != null
+              ? (d) => widget.config.onPick?.call(_placeAt(d.localPosition))
+              : widget.config.onSelectRoute != null
+              ? (d) => _tapLine(d.localPosition, lines)
+              : null,
+          onLongPressStart: widget.config.onLongPress == null
+              ? null
+              : (d) =>
+                    widget.config.onLongPress?.call(_placeAt(d.localPosition)),
           onScaleStart: (_) {
             _gesturing = true;
             _fly.stop();
@@ -287,7 +442,9 @@ class _SchematicMapState extends State<_SchematicMap>
           onScaleEnd: (_) => _gesturing = false,
           // The map tracks the fingers directly, with no smoothing lag.
           onScaleUpdate: (d) => setState(() {
-            final next = (_ppkAtStart * d.scale).clamp(1.5, 300.0).toDouble();
+            final next = (_ppkAtStart * d.scale)
+                .clamp(math.min(_ppkAtStart, 1.5), 300.0)
+                .toDouble();
             // Zoom about the focal point so it stays under the fingers.
             final focal = d.localFocalPoint - _center - _pan;
             _pan += d.focalPointDelta + focal * (1 - next / _ppk);
@@ -300,6 +457,7 @@ class _SchematicMapState extends State<_SchematicMap>
                 child: CustomPaint(
                   painter: _MapPainter(
                     origin: _center + _pan,
+                    bearing: _bearing,
                     ppk: _ppk,
                     lines: lines,
                     selected: widget.config.selectedRoute,
@@ -314,7 +472,16 @@ class _SchematicMapState extends State<_SchematicMap>
                   pin.marker.kind == MarkerKind.station ? 34 : 44,
                   pin,
                 ),
-              _positioned(here, 46, const _DriverMarker()),
+              if (widget.config.driverLocation case final fix?)
+                LiveDriverMarker(
+                  key: const ValueKey('live-driver'),
+                  fix: fix,
+                  signalLost: widget.config.signalLost,
+                  mapBearing: _bearing,
+                  project: _screen,
+                )
+              else
+                _positioned(here, 46, const DriverMarker()),
             ],
           ),
         );
@@ -417,41 +584,10 @@ class _Pin extends StatelessWidget {
   }
 }
 
-/// The driver's position: an arrow in a ringed disc.
-class _DriverMarker extends StatelessWidget {
-  const _DriverMarker();
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Your position',
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColors.cyan.withValues(alpha: 0.35),
-          shape: BoxShape.circle,
-        ),
-        padding: const EdgeInsets.all(7),
-        child: Container(
-          decoration: BoxDecoration(
-            color: AppColors.ink,
-            shape: BoxShape.circle,
-            border: Border.all(color: AppColors.white, width: 2.5),
-          ),
-          alignment: Alignment.center,
-          // The arrow icon points up-right; turn it to point up.
-          child: Transform.rotate(
-            angle: -math.pi / 4,
-            child: const AppIcon('route', size: 14, color: AppColors.white),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _MapPainter extends CustomPainter {
   _MapPainter({
     required this.origin,
+    required this.bearing,
     required this.ppk,
     required this.lines,
     required this.selected,
@@ -461,6 +597,7 @@ class _MapPainter extends CustomPainter {
 
   /// Screen position of the driver's real location (world 0,0).
   final Offset origin;
+  final double bearing;
   final double ppk;
   final List<List<Offset>> lines;
   final int selected;
@@ -485,26 +622,40 @@ class _MapPainter extends CustomPainter {
     final major = Paint()
       ..color = AppColors.white
       ..strokeWidth = 10;
-    final firstX = ((0 - origin.dx) / spacing).floor();
-    final lastX = ((size.width - origin.dx) / spacing).ceil();
+    // Only the grid rotates on the canvas. Routes and pins already use
+    // projected positions, keeping all text and tap targets upright.
+    canvas.save();
+    canvas.translate(origin.dx, origin.dy);
+    canvas.rotate(-bearing * math.pi / 180);
+    final center = rotateOffset(size.center(Offset.zero) - origin, bearing);
+    final axis = rotateOffset(const Offset(1, 0), bearing);
+    final area = Rect.fromCenter(
+      center: center,
+      width: axis.dx.abs() * size.width + axis.dy.abs() * size.height,
+      height: axis.dy.abs() * size.width + axis.dx.abs() * size.height,
+    );
+    final firstX = (area.left / spacing).floor();
+    final lastX = (area.right / spacing).ceil();
     for (var i = firstX; i <= lastX; i++) {
-      final x = origin.dx + i * spacing;
+      final x = i * spacing;
       canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
+        Offset(x, area.top),
+        Offset(x, area.bottom),
         i % 5 == 0 ? major : minor,
       );
     }
-    final firstY = ((0 - origin.dy) / spacing).floor();
-    final lastY = ((size.height - origin.dy) / spacing).ceil();
+    final firstY = (area.top / spacing).floor();
+    final lastY = (area.bottom / spacing).ceil();
     for (var i = firstY; i <= lastY; i++) {
-      final y = origin.dy + i * spacing;
+      final y = i * spacing;
       canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
+        Offset(area.left, y),
+        Offset(area.right, y),
         i % 5 == 0 ? major : minor,
       );
     }
+
+    canvas.restore();
 
     // Alternatives first, then the selected route on top.
     for (var i = 0; i < lines.length; i++) {

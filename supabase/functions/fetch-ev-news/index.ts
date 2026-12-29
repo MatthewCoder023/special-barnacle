@@ -1,11 +1,12 @@
 // Collects EV news from the RSS feeds in `news_sources` into `news_articles`.
 //
 // Runs once a day from a database schedule (see supabase/schedule_news.sql)
-// and can be called by hand. It stores only what each feed publishes: the
+// and can be called by a platform admin. It stores only what each feed publishes: the
 // headline, a short summary, the image link and the link to the original.
 // It never downloads or stores article bodies.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { newsAccess } from "./access.ts";
 
 type Source = {
   name: string;
@@ -121,10 +122,11 @@ function parse(xml: string, source: Source): Article[] {
   return out;
 }
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
   const db = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    { auth: { persistSession: false } },
   );
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -132,7 +134,10 @@ Deno.serve(async () => {
       headers: { "Content-Type": "application/json" },
     });
 
-  // Anyone with the public key can call this, so refuse to run too often.
+  const status = await newsAccess(req, db, Deno.env.get("NEWS_CRON_SECRET"));
+  if (status !== 200) return json({ error: "News refresh unavailable." }, status);
+
+  // Avoid duplicate scheduled and manual runs.
   const { data: latest } = await db
     .from("news_articles")
     .select("fetched_at")

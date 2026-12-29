@@ -91,11 +91,11 @@ class _EventsPanelState extends State<EventsPanel> {
                 EmptyState(
                   icon: 'events',
                   title: day != null
-                      ? 'Nothing on this day'
+                      ? 'No events on this date'
                       : filter == 'Going'
-                      ? 'You have not RSVPed to anything'
+                      ? 'No upcoming RSVPs'
                       : 'No upcoming events',
-                  message: 'Events from your communities and tribes, and public events, appear here.',
+                  message: 'Check public events and events in your groups.',
                 ),
               for (final (i, e) in list.indexed)
                 FadeIn.list(

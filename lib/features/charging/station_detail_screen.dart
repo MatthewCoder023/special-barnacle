@@ -6,6 +6,7 @@ import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
 import '../../core/widgets/vehicle_artwork.dart';
+import '../../data/battery_readings.dart';
 import '../../data/models.dart';
 import '../../data/seed_data.dart';
 import '../../domain/charging_rules.dart';
@@ -23,7 +24,13 @@ void routeInApp(BuildContext context, Place destination) {
 /// M4: one station with its reference data, latest status report, the
 /// community-reported queue and reviews.
 class StationDetailScreen extends StatelessWidget {
-  const StationDetailScreen({super.key, required this.stationId});
+  const StationDetailScreen({
+    super.key,
+    required this.stationId,
+    this.fromTrip = false,
+  });
+
+  final bool fromTrip;
 
   final String stationId;
 
@@ -40,7 +47,11 @@ class StationDetailScreen extends StatelessWidget {
       );
     }
     final now = state.now;
-    final vehicle = state.me.vehicle;
+    final tripStop =
+        fromTrip && state.navigation.chargingStop?.station.id == stationId;
+    final vehicle = tripStop
+        ? state.navigation.plan!.vehicle
+        : state.me.vehicle;
     final here = state.location;
     final condition = ChargingRules.condition(s, now);
     final latest = ChargingRules.latestReport(s);
@@ -49,25 +60,38 @@ class StationDetailScreen extends StatelessWidget {
     final waiting = active.where((c) => !c.charging).toList();
     final charging = active.where((c) => c.charging).toList();
     final mine = state.myCheckIn(s);
+    final battery = state.batteryFor(
+      vehicle: vehicle,
+      tripEstimate: tripStop
+          ? state.navigation.liveBattery ?? state.navigation.plan!.batteryPct
+          : null,
+    );
     final option = vehicle == null
         ? null
         : ChargingRules.evaluate(
             vehicle,
-            state.batteryPct,
+            battery.percent,
             here.lat,
             here.lng,
             s,
             now,
+            reservePct:
+                (tripStop
+                        ? state.navigation.plan!.reservePct
+                        : state.me.reservePct)
+                    .toDouble(),
           );
     final text = Theme.of(context).textTheme;
 
     return DetailScaffold(
       title: 'Station',
       bottom: AppButton(
-        label: 'Route here',
+        label: fromTrip ? 'Back to trip' : 'Route here',
         icon: 'route',
         expand: true,
-        onTap: () => routeInApp(context, Place(s.name, s.lat, s.lng)),
+        onTap: fromTrip
+            ? () => Navigator.of(context).pop()
+            : () => routeInApp(context, Place(s.name, s.lat, s.lng)),
       ),
       children: [
         Text(s.name, style: text.headlineMedium),
@@ -89,6 +113,8 @@ class StationDetailScreen extends StatelessWidget {
                       child: Text(
                         option.passes
                             ? 'Round trip is within your range'
+                            : option.trip.withinRange
+                            ? 'Round trip would use your reserve'
                             : 'Round trip is beyond your range',
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
@@ -99,7 +125,7 @@ class StationDetailScreen extends StatelessWidget {
                 Text(
                   'About ${km(option.roadKm)} and ${minutes(option.minutes)} by road. '
                   'Needs about ${(option.roadKm * vehicle!.kwhPerKm).toStringAsFixed(1)} kWh one way. '
-                  'Battery on arrival about ${option.batteryOnArrival.round()}%, after the round trip about ${option.batteryAfterRoundTrip.round()}%.',
+                  'Battery on arrival about ${option.batteryOnArrival.floor()}%, after the round trip about ${option.batteryAfterRoundTrip.floor()}%.',
                   style: const TextStyle(fontSize: 13),
                 ),
                 if (!ChargingRules.compatible(vehicle, s)) ...[
@@ -127,7 +153,7 @@ class StationDetailScreen extends StatelessWidget {
                 children: [
                   for (final c in s.connectors)
                     Tag(
-                      '${c.type.label} · ${c.powerKw.round()} kW',
+                      '${c.type.label} · ${chargingPower(c.powerKw)}',
                       tone:
                           vehicle != null && vehicle.connectors.contains(c.type)
                           ? Tone.success
@@ -217,7 +243,8 @@ class StationDetailScreen extends StatelessWidget {
               ),
               if (active.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                for (final c in active) _checkInRow(state, c),
+                for (final c in active)
+                  _checkInRow(state, s, c, vehicle, battery),
               ],
               const SizedBox(height: 6),
               Text(
@@ -295,13 +322,20 @@ class StationDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _checkInRow(AppState state, CheckIn checkIn) {
+  Widget _checkInRow(
+    AppState state,
+    Station station,
+    CheckIn checkIn,
+    Vehicle? vehicle,
+    BatterySnapshot battery,
+  ) {
     final info = InfoRow(
       checkIn.charging ? 'charging' : 'clock',
       '${state.stationName(checkIn.userId)} checked in as ${checkIn.charging ? 'charging' : 'waiting'} ${timeAgo(checkIn.createdAt)}',
     );
     if (!checkIn.charging || checkIn.userId != state.me.id) return info;
 
+    final until = state.chargingLightUntil(battery, atStation: station);
     return Row(
       children: [
         Expanded(child: info),
@@ -309,11 +343,10 @@ class StationDetailScreen extends StatelessWidget {
         SizedBox(
           width: 96,
           child: VehicleArtwork(
-            vehicle: state.me.vehicle,
-            charging: (
-              percent: state.batteryPct.round(),
-              until: checkIn.createdAt.add(ChargingRules.checkInExpiry),
-            ),
+            vehicle: vehicle,
+            charging: until == null
+                ? null
+                : (percent: battery.percent.round(), until: until),
           ),
         ),
       ],

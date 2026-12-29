@@ -26,7 +26,6 @@ const remoteTables = [
   'check_ins',
   'providers',
   'provider_recommendations',
-  'audit_log',
   'reference_data',
   'notifications',
   'news_articles',
@@ -65,6 +64,12 @@ const statusReportWindow = Duration(days: 90);
 const remoteFunctions = ['member_counts', 'poll_ballots', 'event_attendance'];
 
 typedef Row = Map<String, dynamic>;
+
+/// The directory also contains other users' profiles. Only the signed-in
+/// account can opt this load into the console's data. RLS still applies.
+bool shouldLoadAudit(String? userId, List<Row> profiles) =>
+    userId != null &&
+    profiles.any((row) => row['id'] == userId && row['role'] == 'admin');
 
 DateTime _time(dynamic v) => DateTime.parse(v as String).toLocal();
 DateTime _date(dynamic v) => DateTime.parse(v as String);

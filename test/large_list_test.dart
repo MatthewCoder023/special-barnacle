@@ -83,42 +83,33 @@ void main() {
       }
       await tester.pumpWidget(_app(state, const HomeScreen()));
       await tester.pumpAndSettle();
-      // Count cached rows outside the visible viewport too.
+      // Include pages cached before and after the active story.
       int mountedStories() =>
-          find
-              .byType(FeaturedArticleCard, skipOffstage: false)
-              .evaluate()
-              .length +
-          find.byType(ArticleRow, skipOffstage: false).evaluate().length;
-      expect(mountedStories(), lessThan(15));
+          find.byType(NewsPage, skipOffstage: false).evaluate().length;
+      expect(mountedStories(), inInclusiveRange(1, 3));
       expect(find.text('Story 198'), findsNothing);
       for (final filter in ['World', 'Philippines', 'World']) {
         await tester.tap(find.text(filter));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 65));
-        expect(mountedStories(), lessThan(30));
+        expect(mountedStories(), lessThanOrEqualTo(6));
       }
       await tester.pumpAndSettle();
-      final featured = tester.element(find.byType(FeaturedArticleCard));
-      expect(
-        tester
-            .widget<FeaturedArticleCard>(find.byType(FeaturedArticleCard))
-            .article
-            .title,
-        'Story 1',
-      );
+      final pages = tester.element(find.byType(PageView));
+      expect(find.text('Story 1').hitTestable(), findsOneWidget);
       await _scrollToEnd(tester);
       expect(find.text('Story 199').hitTestable(), findsOneWidget);
-      expect(mountedStories(), lessThan(20));
+      expect(mountedStories(), lessThanOrEqualTo(3));
       expect(
         tester
-            .widgetList<ArticleRow>(find.byType(ArticleRow))
+            .widgetList<NewsPage>(find.byType(NewsPage))
             .every((row) => !row.article.philippines),
         isTrue,
       );
       _position(tester).jumpTo(0);
       await tester.pump();
-      expect(tester.element(find.byType(FeaturedArticleCard)), same(featured));
+      expect(tester.element(find.byType(PageView)), same(pages));
+      expect(find.text('Story 1').hitTestable(), findsOneWidget);
       expect(find.text('Story 199', skipOffstage: false), findsNothing);
       await _scrollToEnd(tester);
       final navigator = Navigator.of(tester.element(find.text('Story 199')));
@@ -147,11 +138,11 @@ void main() {
       );
     await tester.pumpWidget(_app(state, const HomeScreen()));
     await tester.pumpAndSettle();
-    expect(find.byType(FeaturedArticleCard), findsOneWidget);
+    expect(find.byType(NewsPage), findsOneWidget);
     await tester.dragFrom(const Offset(260, 210), const Offset(0, 400));
     await tester.pumpAndSettle();
     expect(find.text('No articles yet'), findsOneWidget);
-    expect(find.byType(FeaturedArticleCard), findsNothing);
+    expect(find.byType(NewsPage), findsNothing);
     expect(_position(tester).pixels, 0);
   }, variant: mobile);
 

@@ -12,5 +12,8 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    CarPlayLink.shared.register(engineBridge.applicationRegistrar.messenger())
+    DriveDisplay.register(engineBridge.applicationRegistrar.messenger())
+    NavigationVoice.register(engineBridge.applicationRegistrar.messenger())
   }
 }

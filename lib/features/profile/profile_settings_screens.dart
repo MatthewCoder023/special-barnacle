@@ -1,6 +1,7 @@
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
@@ -9,6 +10,7 @@ import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
 import '../../data/models.dart';
 import '../../data/remote/remote_store.dart';
+import '../../data/tesla_pilot.dart';
 import '../../domain/charging_rules.dart';
 import '../../state/app_state.dart';
 import '../community/community_detail_screen.dart';
@@ -169,8 +171,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           hint: 'e.g. Makati, Metro Manila',
         ),
         Text(
-          'EVyahe keeps only what its features use: your name on posts, and your city for regional communities.',
+          'Your name appears on posts and reviews. Your city helps you find local communities.',
           style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SectionHeader('Account'),
+        AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(
+            children: [
+              _Spec('Role', me.role.label, last: !me.isVerified),
+              if (me.isVerified)
+                const _Spec('Vehicle', 'Verified owner', last: true),
+            ],
+          ),
         ),
       ],
     );
@@ -325,6 +338,8 @@ class VehicleScreen extends StatelessWidget {
                   'Route planning keeps the reserve in hand at every stop and on arrival, and assumes you charge to the level above.',
                   style: text.bodySmall,
                 ),
+                if (state.teslaPilot case final pilot?)
+                  _TeslaConnection(key: ObjectKey(pilot), pilot: pilot),
               ],
             ),
           ),
@@ -386,6 +401,102 @@ class VehicleScreen extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TeslaConnection extends StatefulWidget {
+  const _TeslaConnection({required super.key, required this.pilot});
+  final TeslaPilot pilot;
+
+  @override
+  State<_TeslaConnection> createState() => _TeslaConnectionState();
+}
+
+class _TeslaConnectionState extends State<_TeslaConnection>
+    with WidgetsBindingObserver {
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.pilot.refresh(force: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) widget.pilot.refresh(force: true);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _change(bool linked) async {
+    if (_busy) return;
+    final pilot = widget.pilot;
+    if (linked) {
+      final confirmed = await confirmAction(
+        context,
+        title: 'Disconnect Tesla?',
+        message: 'EVyahe will stop reading the car and return to manual battery levels. You can also revoke access in your Tesla account.',
+        confirmLabel: 'Disconnect',
+      );
+      if (!confirmed || !mounted) return;
+    }
+    setState(() => _busy = true);
+    var ok = false;
+    try {
+      if (linked) {
+        ok = await pilot.disconnect();
+      } else {
+        final uri = await pilot.startConsent();
+        if (uri != null && mounted) {
+          ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        }
+      }
+    } catch (_) {
+      // Keep using the current reading if the browser could not open.
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!ok) {
+      showToast(
+        context,
+        'Could not update Tesla access. Try again.',
+        success: false,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.pilot,
+    builder: (context, _) {
+      final linked = widget.pilot.linked;
+      if (linked == null) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 12),
+          Text(
+            linked
+                ? 'Tesla connected. Recent battery and charging updates appear in Route.'
+                : 'Use recent battery and charging data from your Model 3. Tesla will ask for permission.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          AppButton(
+            label: linked ? 'Disconnect Tesla' : 'Connect Tesla',
+            kind: AppButtonKind.soft,
+            busy: _busy,
+            onTap: () => _change(linked),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _Spec extends StatelessWidget {

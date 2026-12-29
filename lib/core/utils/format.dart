@@ -65,6 +65,14 @@ String peso(num value) {
 String km(double value) =>
     '${value < 10 ? value.toStringAsFixed(1) : value.round()} km';
 
+String drivingEnergy(double kwh) =>
+    kwh > 0 && kwh < 0.1 ? 'under 0.1 kWh' : '${kwh.toStringAsFixed(1)} kWh';
+
+String chargingPower(double kw) {
+  if (!kw.isFinite || kw <= 0) return '—';
+  return '${kw == kw.round() ? kw.round() : kw} kW';
+}
+
 /// Keep short distances readable without rounding a pending turn to zero.
 String navigationDistance(double kilometers) {
   if (kilometers <= 0) return '0 m';

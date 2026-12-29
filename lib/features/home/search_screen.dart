@@ -94,7 +94,7 @@ class _SearchScreenState extends State<SearchScreen> {
           autofocus: true,
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(
-            hintText: 'Communities, events, stations, providers',
+            hintText: 'Name, city, brand or service',
             prefixIcon: Padding(
               padding: EdgeInsets.all(13),
               child: AppIcon('search', size: 18, color: AppColors.inkSoft),
@@ -103,10 +103,9 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
         const SizedBox(height: 14),
         if (q.isEmpty)
-          const EmptyState(
-            icon: 'search',
-            title: 'Search EVyahe',
-            message: 'Type a name, city, brand or service.',
+          Text(
+            'Search communities, events, stations and providers.',
+            style: Theme.of(context).textTheme.bodySmall,
           )
         else if (results.isEmpty)
           EmptyState(

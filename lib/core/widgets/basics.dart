@@ -164,6 +164,7 @@ class AppButton extends StatelessWidget {
     this.expand = false,
     this.small = false,
     this.busy = false,
+    this.fitLabel = false,
   });
 
   final String label;
@@ -173,6 +174,7 @@ class AppButton extends StatelessWidget {
   final bool expand;
   final bool small;
   final bool busy;
+  final bool fitLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -224,6 +226,11 @@ class AppButton extends StatelessWidget {
             Flexible(
               child: busy
                   ? AppLoadingIndicator(label: 'Please wait', textStyle: style)
+                  : fitLabel
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(label, style: style, maxLines: 1),
+                    )
                   : Text(
                       label,
                       maxLines: 1,
@@ -356,12 +363,14 @@ class Tag extends StatelessWidget {
             AppIcon(icon!, size: 12, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              color: fg,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -487,7 +496,7 @@ class _TextTab extends StatelessWidget {
                 style: DefaultTextStyle.of(context).style.copyWith(
                   fontSize: 15,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? AppColors.ink : AppColors.inkFaint,
+                  color: selected ? AppColors.ink : AppColors.inkSoft,
                 ),
                 child: Text(label),
               ),
@@ -555,7 +564,7 @@ class SegmentedTabs extends StatelessWidget {
                                 : FontWeight.w500,
                             color: i == index
                                 ? AppColors.ink
-                                : AppColors.inkFaint,
+                                : AppColors.inkSoft,
                           ),
                           child: Text(labels[i]),
                         ),

@@ -6,13 +6,19 @@ import 'package:flutter/foundation.dart';
 import '../core/config/mapbox_config.dart';
 import '../core/location/device_location.dart';
 import '../core/utils/format.dart';
+import '../data/battery_readings.dart';
 import '../data/models.dart';
 import '../data/remote/remote_store.dart';
 import '../data/remote/row_mapping.dart';
 import '../data/seed_data.dart';
+import '../data/tesla_pilot.dart';
 import '../domain/charging_rules.dart';
 import '../domain/mapbox_routes.dart';
 import '../domain/route_planner.dart';
+import '../domain/trip_plan.dart';
+import 'background_navigation.dart';
+import 'navigation_session.dart';
+import 'navigation_voice.dart';
 
 /// Single source of app data and actions.
 ///
@@ -20,12 +26,14 @@ import '../domain/route_planner.dart';
 /// a backend it runs on the bundled sample data. With one ([AppState.remote])
 /// it loads the records after sign-in and sends every change to the server,
 /// where row-level security enforces the same rules.
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier implements NavigationSource {
   /// Runs on the bundled sample data, with no backend.
-  AppState() : this._(SeedData(DateTime.now()));
+  AppState({BatteryReadings? batteries})
+    : this._(SeedData(DateTime.now()), batteries ?? BatteryReadings());
 
-  AppState._(SeedData seed)
+  AppState._(SeedData seed, this._batteries)
     : remote = null,
+      _teslaEnabled = false,
       vehicleCatalog = [...SeedData.vehicles],
       users = seed.users,
       communities = seed.communities,
@@ -39,37 +47,49 @@ class AppState extends ChangeNotifier {
       events = seed.events,
       stations = seed.stations,
       providers = seed.providers,
-      audit = seed.audit,
+      _audit = seed.audit,
       referenceData = seed.referenceData,
       notifications = seed.notifications,
       news = seed.news;
 
   /// Runs against the backend. Records load after sign-in.
-  AppState.remote(RemoteStore this.remote)
-    : vehicleCatalog = [],
-      users = [],
-      communities = [],
-      announcements = [],
-      discussions = [],
-      reviews = [],
-      proposals = [],
-      concerns = [],
-      summaries = [],
-      reports = [],
-      events = [],
-      stations = [],
-      providers = [],
-      audit = [],
-      referenceData = [],
-      notifications = [],
-      news = [] {
-    remote!.signedIn.listen((_) {
-      if (currentUser == null) refresh();
+  AppState.remote(
+    RemoteStore this.remote, {
+    BatteryReadings? batteries,
+    bool teslaPilotEnabled = const bool.fromEnvironment('TESLA_PILOT'),
+  }) : _teslaEnabled = teslaPilotEnabled,
+       _batteries = batteries ?? BatteryReadings(),
+       vehicleCatalog = [],
+       users = [],
+       communities = [],
+       announcements = [],
+       discussions = [],
+       reviews = [],
+       proposals = [],
+       concerns = [],
+       summaries = [],
+       reports = [],
+       events = [],
+       stations = [],
+       providers = [],
+       _audit = [],
+       referenceData = [],
+       notifications = [],
+       news = [] {
+    _authChanges = remote!.sessionChanges.listen((_) {
+      final id = remote!.userId;
+      if ((currentUser != null || loading) &&
+          id != (currentUser?.id ?? _loadingUserId)) {
+        _clearSession();
+      }
+      if (id != null && currentUser == null) unawaited(refresh());
     });
   }
 
   /// The backend, or null when running on sample data.
   final RemoteStore? remote;
+  StreamSubscription<void>? _authChanges;
+  int _sessionRevision = 0;
 
   /// Vehicle models a user can choose for their profile.
   final List<Vehicle> vehicleCatalog;
@@ -85,25 +105,175 @@ class AppState extends ChangeNotifier {
   final List<CommunityEvent> events;
   final List<Station> stations;
   final List<ServiceProvider> providers;
-  final List<AuditEntry> audit;
+  final List<AuditEntry> _audit;
+  List<AuditEntry> get audit => isAdmin ? List.unmodifiable(_audit) : const [];
   final List<ReferenceData> referenceData;
   final List<AppNotification> notifications;
 
   /// EV news for the Home feed, newest first.
   final List<NewsArticle> news;
 
-  AppUser? currentUser;
+  AppUser? _currentUser;
+  AppUser? get currentUser => _currentUser;
 
-  /// Battery level the driver enters for charging features.
-  double batteryPct = 62;
+  final BatteryReadings _batteries;
+  final _chargeExpiry = <BatteryKey, Timer>{};
+  final bool _teslaEnabled;
+  TeslaPilot? _pilot;
+
+  TeslaPilot? get teslaPilot {
+    if (!_teslaEnabled) return null;
+    final user = currentUser;
+    final car = user?.vehicle;
+    final store = remote;
+    if (user == null ||
+        store == null ||
+        store.userId != user.id ||
+        car == null ||
+        car.id == null ||
+        car.brand != 'Tesla' ||
+        car.model != 'Model 3' ||
+        car.type != VehicleType.bev) {
+      return null;
+    }
+    final key = batteryKey(user)!;
+    return _pilot ??= TeslaPilot(
+      key: key,
+      store: store,
+      profileSaved: _writes,
+      now: () => now,
+      onReading: acceptVehicleUpdate,
+      onDisconnect: () {
+        _forgetPilotReading(key);
+        notifyListeners();
+      },
+    );
+  }
+
+  void _forgetPilotReading(BatteryKey key) {
+    _chargeExpiry.remove(key)?.cancel();
+    _batteries.forgetVehicleUpdate(key);
+  }
+
+  void _closePilot() {
+    final pilot = _pilot;
+    if (pilot == null) return;
+    pilot.dispose();
+    _pilot = null;
+    _forgetPilotReading(pilot.key);
+  }
+
+  BatterySnapshot batteryFor({Vehicle? vehicle, double? tripEstimate}) =>
+      _batteries.snapshot(
+        batteryKey(currentUser, vehicle: vehicle),
+        now,
+        tripEstimate: tripEstimate,
+      );
+
+  double get batteryPct => batteryFor().percent;
+  DateTime? get batteryUpdatedAt => batteryFor().updatedAt;
+
+  @override
+  BatteryReading? liveReading(Vehicle vehicle) {
+    if (sessionRole == null) return null;
+    final key = batteryKey(currentUser);
+    if (key == null || key != batteryKey(currentUser, vehicle: vehicle)) {
+      return null;
+    }
+    return _batteries.liveReading(key, now);
+  }
+
+  /// Accept only an observation for this driver's selected vehicle.
+  /// No location, queue or elapsed-time event supplies a vehicle measurement.
+  bool acceptVehicleUpdate(VehicleBatteryUpdate update) {
+    if (update.key != batteryKey(currentUser)) return false;
+    final time = now;
+    final changed = _batteries.accept(update, time);
+    if (!changed.level && !changed.charging) return false;
+    if (changed.charging) {
+      _chargeExpiry.remove(update.key)?.cancel();
+      _chargeExpiry[update.key] = Timer(update.validUntil.difference(time), () {
+        _chargeExpiry.remove(update.key);
+        if (batteryKey(currentUser) == update.key) notifyListeners();
+      });
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void _clearVehicleUpdates() {
+    _closePilot();
+    for (final timer in _chargeExpiry.values) {
+      timer.cancel();
+    }
+    _chargeExpiry.clear();
+    _batteries.clearVehicleUpdates();
+  }
+
+  Future<void> _restoreBattery() async {
+    final key = batteryKey(currentUser);
+    if (key == null) return;
+    final restored = await _batteries.restore(key, now);
+    if (restored && key == batteryKey(currentUser) && hasListeners) {
+      notifyListeners();
+    }
+  }
 
   /// Driver location: the phone's position once the user allows it and is
   /// in Luzon, otherwise a fixed point in Makati so every feature still
   /// works (see [locationNote]).
+  @override
   Place location = SeedData.userPlace;
 
-  /// True when [location] is the device's real position.
-  bool locationIsLive = false;
+  /// A delayed timer (e.g. after suspension) must not leave Start enabled
+  /// using an expired preview position.
+  bool _hasDeviceFix = false;
+  @override
+  bool get locationIsLive {
+    if (!_hasDeviceFix) return false;
+    final time = deviceLocation.lastFixAt;
+    return time == null ||
+        deviceLocation.now.difference(time) <= DeviceLocation.maxAge;
+  }
+
+  set locationIsLive(bool value) => _hasDeviceFix = value;
+
+  late final navigationVoice = NavigationVoice(now: () => now);
+  late final _background = BackgroundNavigation(_syncGuidance);
+  NavigationSession? _navigation;
+  NavigationSession get navigation =>
+      _navigation ??= (NavigationSession(this)..addListener(_syncNavigation));
+
+  void _syncNavigation() {
+    final session = _navigation!;
+    // Submit the arrival cue while Android still has navigation audio focus
+    // eligibility. The native display and location stream can then finish.
+    navigationVoice.update(session);
+    if (locationAccess == LocationAccess.granted && currentUser != null) {
+      _background.update(session, now, foreground: _locationForeground);
+    } else {
+      _background.stop();
+    }
+    unawaited(_syncLocationMode());
+  }
+
+  @override
+  TripPlan tripPlan(Place destination, Place? customOrigin) => TripPlan(
+    origin: customOrigin ?? location,
+    source: customOrigin != null
+        ? TripOrigin.custom
+        : locationIsLive
+        ? TripOrigin.device
+        : TripOrigin.fallback,
+    destination: destination,
+    vehicle: me.vehicle,
+    batteryPct: batteryPct,
+    reservePct: me.reservePct,
+    chargeToPct: me.chargeToPct,
+    stations: stations,
+    now: now,
+    estimatedOnly: routeService.isEstimate,
+  );
 
   /// A destination another screen asked the Route tab to plan, such as
   /// "Route here" on a station. The shell switches to Route, and the Route
@@ -126,13 +296,90 @@ class AppState extends ChangeNotifier {
   bool _outsideServiceArea = false;
 
   /// Source of device positions; tests replace it.
-  DeviceLocation deviceLocation = const DeviceLocation();
+  DeviceLocation deviceLocation = DeviceLocation();
   StreamSubscription<Place>? _locationUpdates;
+  bool _guidanceUpdates = false;
+  bool _locationForeground = true;
+  Timer? _locationTimer;
+  int _probeRevision = 0;
+  int _reconnectAttempts = 0;
+
+  bool get _monitorRoute => switch (_navigation?.phase) {
+    TripPhase.preview => true,
+    TripPhase.live || TripPhase.paused => _navigation!.progress < 1,
+    _ => false,
+  };
+
+  // A missing first fix gets one check. Only an active preview or unfinished
+  // drive needs ongoing checks, even if the platform is still silent.
+  bool get _needsLocationCheck =>
+      _monitorRoute ||
+      (!_hasDeviceFix &&
+          !_signalLost &&
+          !_outsideServiceArea &&
+          !_guidanceUpdates &&
+          _navigation?.phase != TripPhase.simulation);
+
+  void _cancelLocationTimer() {
+    _locationTimer?.cancel();
+    _locationTimer = null;
+    _probeRevision++;
+  }
+
+  bool get _guidanceEnabled => _locationForeground || _background.available;
+
+  void _syncGuidance() {
+    _navigation?.setGuidanceEnabled(_guidanceEnabled);
+    navigationVoice.setForeground(_guidanceEnabled);
+    if (_guidanceEnabled) {
+      _armLocationCheck();
+    } else {
+      _cancelLocationTimer();
+    }
+  }
+
+  /// A locked phone can continue a drive started while visible. Browsing,
+  /// previews and simulation never start background checks.
+  void suspendLocationChecks() {
+    _locationForeground = false;
+    _syncGuidance();
+  }
+
+  /// Change the movement filter without requesting permission again or
+  /// momentarily losing the last valid position. Simulation uses browse mode.
+  Future<void> _syncLocationMode() async {
+    final phase = _navigation?.phase;
+    final guidance =
+        (phase == TripPhase.live || phase == TripPhase.paused) &&
+        _navigation!.progress < 1;
+    if (guidance == _guidanceUpdates) {
+      if (_needsLocationCheck) {
+        _armLocationCheck();
+      } else {
+        _cancelLocationTimer();
+      }
+      return;
+    }
+    _cancelLocationTimer();
+    _guidanceUpdates = guidance;
+    final old = _locationUpdates;
+    if (old == null || locationAccess != LocationAccess.granted) return;
+    final revision = ++_locationRevision;
+    _locationUpdates = null;
+    await old.cancel();
+    // If End was pressed during cancellation, use the latest filter.
+    if (revision == _locationRevision) _watchLocation(revision);
+  }
+
   bool _locationRequested = false;
+  bool _signalLost = false;
+  int _locationRevision = 0;
+  Future<void>? _checkingLocation;
 
   /// Why the location shown is not the device's, or null when it is.
   String? get locationNote {
     if (locationIsLive) return null;
+    if (_signalLost) return 'Location signal lost. Tap to retry.';
     if (_outsideServiceArea) {
       return 'You are outside Luzon, so a point in Makati is used.';
     }
@@ -140,38 +387,264 @@ class AppState extends ChangeNotifier {
       LocationAccess.denied => 'Location is off for EVyahe, so a point in Makati is used. Allow it in Settings.',
       LocationAccess.off =>
         'Location services are off, so a point in Makati is used.',
+      LocationAccess.granted => 'Waiting for your location…',
       _ => null,
     };
   }
 
-  /// Starts following the device location. It asks for permission the first
-  /// time; later calls do nothing.
-  Future<void> useDeviceLocation() async {
-    if (_locationRequested) return;
+  /// Rebuilds and repeated tab visits must not repeat the permission prompt.
+  Future<void> useDeviceLocation() {
+    if (_locationRequested) return _checkingLocation ?? Future.value();
     _locationRequested = true;
-    locationAccess = await deviceLocation.request();
+    return retryDeviceLocation();
+  }
+
+  Future<void> retryDeviceLocation() => _connectLocation(prompt: true);
+
+  bool get locationNeedsRetry =>
+      _signalLost ||
+      _outsideServiceArea ||
+      locationAccess == LocationAccess.unavailable;
+
+  Future<void> recoverLocation() async {
+    final access = locationAccess;
+    if (access == LocationAccess.denied || access == LocationAccess.off) {
+      final revision = _locationRevision;
+      if (await deviceLocation.openSettings(access!) ||
+          revision != _locationRevision) {
+        return;
+      }
+    }
+    await retryDeviceLocation();
+  }
+
+  Future<void> resumeDeviceLocation() async {
+    if (!_locationForeground) _background.resume();
+    _locationForeground = true;
+    _syncGuidance();
+    if (_locationRequested) await _connectLocation(prompt: false);
+  }
+
+  Future<void> _connectLocation({required bool prompt}) {
+    final pending = _checkingLocation;
+    if (pending != null) return pending;
+    final future = _listenToLocation(prompt);
+    _checkingLocation = future;
+    return future.whenComplete(() {
+      if (identical(_checkingLocation, future)) _checkingLocation = null;
+    });
+  }
+
+  Future<void> _listenToLocation(bool prompt) async {
+    // Recheck permissions on resume without interrupting a healthy stream
+    // or reopening Android's location accuracy dialog.
+    LocationAccess? checked;
+    if (!prompt &&
+        locationAccess == LocationAccess.granted &&
+        _locationUpdates != null) {
+      final before = _locationRevision;
+      checked = await deviceLocation.check();
+      if (before != _locationRevision) return;
+      if (checked == LocationAccess.granted) {
+        if (_hasDeviceFix && !locationIsLive) {
+          // The app may have slept through the deadline. Pause before using
+          // an expired point, then immediately check for a fresh one.
+          _loseLocation();
+          if (_locationForeground &&
+              _navigation?.phase != TripPhase.simulation) {
+            _cancelLocationTimer();
+            unawaited(_confirmLocation());
+          }
+        } else {
+          _armLocationCheck();
+        }
+        return;
+      }
+    }
+    _cancelLocationTimer();
+    final revision = ++_locationRevision;
+    final old = _locationUpdates;
+    _locationUpdates = null;
+    if (_hasDeviceFix) {
+      locationIsLive = false;
+      notifyListeners();
+    }
+    if (old != null) await old.cancel();
+    if (revision != _locationRevision) return;
+    final access =
+        checked ??
+        await (prompt ? deviceLocation.request() : deviceLocation.check());
+    if (revision != _locationRevision) return;
+    if (prompt) _reconnectAttempts = 0;
+    _applyLocationAccess(access);
+    if (access != LocationAccess.granted || revision != _locationRevision) {
+      return;
+    }
+
+    _watchLocation(revision);
+  }
+
+  void _applyLocationAccess(LocationAccess access) {
+    if (access != LocationAccess.granted) {
+      _background.stop();
+      _syncGuidance();
+    }
+    locationAccess = access;
+    locationIsLive = false;
+    _outsideServiceArea = false;
+    _signalLost = false;
+    if (access != LocationAccess.granted) location = SeedData.userPlace;
     notifyListeners();
-    if (locationAccess != LocationAccess.granted) return;
-    _locationUpdates = deviceLocation.watch().listen(
-      (p) {
-        // EVYAHE covers Luzon only; elsewhere keep the Makati point.
-        _outsideServiceArea = !MapboxConfig.inLuzon(p.lat, p.lng);
-        locationIsLive = !_outsideServiceArea;
-        location = locationIsLive ? p : SeedData.userPlace;
-        notifyListeners();
-      },
-      onError: (Object _) {
-        // Signal lost: keep the last known position.
-      },
-    );
+  }
+
+  void _watchLocation(int revision) {
+    if (!_locationForeground && !_guidanceUpdates) return;
+    void closed() {
+      if (revision != _locationRevision) return;
+      _locationUpdates = null;
+      _loseLocation();
+    }
+
+    try {
+      _locationUpdates = deviceLocation
+          .watch(guidance: _guidanceUpdates)
+          .listen(
+            (p) {
+              if (revision == _locationRevision) _receiveLocation(p);
+            },
+            onError: (Object _) {
+              if (revision == _locationRevision) _loseLocation();
+            },
+            onDone: closed,
+          );
+      _armLocationCheck();
+    } catch (_) {
+      closed();
+    }
+  }
+
+  void _receiveLocation(Place p) {
+    _cancelLocationTimer();
+    _reconnectAttempts = 0;
+    _signalLost = false;
+    _outsideServiceArea = !MapboxConfig.inLuzon(p.lat, p.lng);
+    locationIsLive = !_outsideServiceArea;
+    location = locationIsLive ? p : SeedData.userPlace;
+    notifyListeners();
+    _armLocationCheck();
+  }
+
+  void _loseLocation() {
+    _cancelLocationTimer();
+    if (!_signalLost) {
+      // NavigationSession freezes progress and invalidates pending reroutes.
+      // Keep the last good point available for the map and trip review.
+      locationIsLive = false;
+      _signalLost = true;
+      notifyListeners();
+    }
+    _armLocationCheck();
+  }
+
+  void _armLocationCheck() {
+    if (!_guidanceEnabled ||
+        _locationTimer != null ||
+        locationAccess != LocationAccess.granted ||
+        !_needsLocationCheck) {
+      return;
+    }
+    if (_locationUpdates == null) {
+      // A completed stream cannot recover on its own. Reopen only during
+      // a journey, with bounded backoff and no permission requests.
+      const delays = [2, 5, 15];
+      if (!_monitorRoute ||
+          !_signalLost ||
+          _reconnectAttempts >= delays.length) {
+        return;
+      }
+      _locationTimer = Timer(
+        Duration(seconds: delays[_reconnectAttempts++]),
+        () {
+          _locationTimer = null;
+          unawaited(_connectLocation(prompt: false));
+        },
+      );
+      return;
+    }
+    final quiet = Duration(seconds: _guidanceUpdates ? 12 : 20);
+    final last = deviceLocation.lastFixAt;
+    final elapsed = last != null && _hasDeviceFix
+        ? deviceLocation.now.difference(last)
+        : Duration.zero;
+    _locationTimer = Timer(quiet - elapsed, _confirmLocation);
+  }
+
+  Future<void> _confirmLocation() async {
+    // A stationary driver may not cross the stream's movement threshold.
+    // Give one fresh measurement a chance before reporting a lost signal.
+    final probe = ++_probeRevision;
+    final source = deviceLocation;
+    _locationTimer = Timer(DeviceLocation.confirmationLimit, _loseLocation);
+    try {
+      final access = await source.check();
+      if (probe != _probeRevision) return;
+      if (access != LocationAccess.granted) {
+        _cancelLocationTimer();
+        ++_locationRevision;
+        _locationUpdates?.cancel();
+        _locationUpdates = null;
+        _applyLocationAccess(access);
+        return;
+      }
+      final raw = await source.currentPosition();
+      if (probe != _probeRevision) return;
+      if (source.now.difference(raw.timestamp) <=
+          DeviceLocation.confirmationLimit) {
+        final p = source.accept(raw, guidance: _guidanceUpdates);
+        if (p != null) {
+          _receiveLocation(p);
+          return;
+        }
+      }
+    } catch (_) {
+      if (probe != _probeRevision) return;
+    }
+    _loseLocation();
+  }
+
+  void _stopLocation() {
+    _background.stop();
+    _cancelLocationTimer();
+    _locationForeground = true;
+    _navigation?.setGuidanceEnabled(true);
+    navigationVoice.setForeground(true);
+    _reconnectAttempts = 0;
+    deviceLocation.reset();
+    _locationRevision++;
+    _locationUpdates?.cancel();
+    _locationUpdates = null;
+    _locationRequested = false;
+    _guidanceUpdates = false;
+    _checkingLocation = null;
+    locationIsLive = false;
+    locationAccess = null;
+    _signalLost = false;
+    _outsideServiceArea = false;
+    location = SeedData.userPlace;
   }
 
   @override
   void dispose() {
-    _locationUpdates?.cancel();
+    _sessionRevision++;
+    _authChanges?.cancel();
+    _clearVehicleUpdates();
+    _stopLocation();
+    navigationVoice.dispose();
+    _navigation?.dispose();
     super.dispose();
   }
 
+  @override
   DateTime get now => DateTime.now();
 
   static final _random = Random.secure();
@@ -190,6 +663,14 @@ class AppState extends ChangeNotifier {
   // ─────────────────────────────── Backend ───────────────────────────────
 
   bool get isRemote => remote != null;
+
+  String? get accountEmail {
+    final user = currentUser;
+    final store = remote;
+    if (user == null || store == null || store.userId != user.id) return null;
+    final email = store.userEmail?.trim();
+    return email == null || email.isEmpty ? null : email;
+  }
 
   /// True while records are loading from the backend.
   bool loading = false;
@@ -222,6 +703,11 @@ class AppState extends ChangeNotifier {
     required String region,
     required PlatformRole role,
   }) async {
+    if (role == PlatformRole.admin) {
+      throw RemoteException(
+        'Administrator accounts cannot be self-registered.',
+      );
+    }
     final signedIn = await remote!.signUp(
       email: email,
       password: password,
@@ -248,20 +734,33 @@ class AppState extends ChangeNotifier {
       remote!.signInWithOAuth(provider);
 
   Future<void>? _refreshing;
+  String? _loadingUserId;
 
   /// Reloads every record the signed-in user may see. Calls made while a
   /// reload is running share it instead of starting another.
-  Future<void> refresh() =>
-      _refreshing ??= _reload().whenComplete(() => _refreshing = null);
+  Future<void> refresh() {
+    final revision = _sessionRevision;
+    return _refreshing ??= _reload(revision).whenComplete(() {
+      if (revision == _sessionRevision) _refreshing = null;
+    });
+  }
 
-  Future<void> _reload() async {
+  Future<void> _reload(int revision) async {
     final store = remote;
     final userId = store?.userId;
     if (store == null || userId == null) return;
+    _loadingUserId = userId;
     loading = true;
     notifyListeners();
     try {
       final snap = await store.load();
+      if (revision != _sessionRevision || store.userId != userId) return;
+      // Restore before publishing the profile so the first route uses the
+      // driver's reading even after cold start or an account refresh.
+      final user = snap.users.where((u) => u.id == userId).firstOrNull;
+      final key = batteryKey(user);
+      if (key != null) await _batteries.restore(key, now);
+      if (revision != _sessionRevision || store.userId != userId) return;
       void fill<T>(List<T> list, List<T> rows) => list
         ..clear()
         ..addAll(rows);
@@ -278,23 +777,32 @@ class AppState extends ChangeNotifier {
       fill(events, snap.events);
       fill(stations, snap.stations);
       fill(providers, snap.providers);
-      fill(audit, snap.audit);
+      fill<AuditEntry>(
+        _audit,
+        user?.role == PlatformRole.admin ? snap.audit : const [],
+      );
       fill(referenceData, snap.referenceData);
       fill(notifications, snap.notifications);
       fill(news, snap.news);
-      currentUser = userById(userId);
+      if (currentUser?.id != user?.id) _clearVehicleUpdates();
+      if (_pilot != null && _pilot!.key != key) _closePilot();
+      _currentUser = user;
       if (currentUser == null) syncError = 'Your profile was not found.';
     } on RemoteException catch (e) {
-      syncError = e.message;
+      if (revision == _sessionRevision) syncError = e.message;
     } finally {
-      loading = false;
-      notifyListeners();
+      if (revision == _sessionRevision) {
+        loading = false;
+        _loadingUserId = null;
+        notifyListeners();
+      }
     }
   }
 
   /// Plans routes. Signed in to the backend, routes come from Mapbox road
   /// data through the `mapbox-directions` Edge Function; in sample mode, or
   /// whenever that fails, they are straight-line estimates.
+  @override
   RouteService get routeService {
     final store = remote;
     return store == null || store.userId == null
@@ -336,13 +844,22 @@ class AppState extends ChangeNotifier {
   /// surfaced and the records reload so the screen shows what is stored.
   void _push(Future<void> Function(RemoteStore r) write) {
     final store = remote;
-    if (store == null) return;
-    _writes = _writes.then((_) => write(store)).catchError((Object e) {
-      syncError = e is RemoteException
-          ? e.message
-          : 'Could not save your change.';
-      refresh();
-    });
+    final actor = currentUser?.id;
+    final revision = _sessionRevision;
+    if (store == null || actor == null || actor != store.userId) return;
+    _writes = _writes
+        .then((_) async {
+          if (revision == _sessionRevision && actor == store.userId) {
+            await write(store);
+          }
+        })
+        .catchError((Object e) {
+          if (revision != _sessionRevision || actor != store.userId) return;
+          syncError = e is RemoteException
+              ? e.message
+              : 'Could not save your change.';
+          refresh();
+        });
   }
 
   static Map<String, Object> _membership(Community c, String userId) => {
@@ -356,40 +873,85 @@ class AppState extends ChangeNotifier {
   /// screens that are still fading out can finish building.
   AppUser get me => currentUser ?? _lastUser!;
   AppUser? _lastUser;
-  bool get isAdmin => me.role == PlatformRole.admin;
-  bool get isGuest => me.role == PlatformRole.guest;
-  bool get isProvider => me.role == PlatformRole.provider;
+
+  /// The last profile is for the outgoing transition only. Never authorize
+  /// actions with it or with a profile from a different Supabase session.
+  PlatformRole? get sessionRole {
+    final user = currentUser;
+    if (user == null || (remote != null && user.id != remote!.userId)) {
+      return null;
+    }
+    return user.role;
+  }
+
+  bool get isAdmin => sessionRole == PlatformRole.admin;
+  bool get isGuest => sessionRole == PlatformRole.guest;
+  bool get isProvider => sessionRole == PlatformRole.provider;
 
   /// Only members can post, review, RSVP, vote and file concerns. Guests are
   /// read-only apart from joining open communities.
-  bool get canParticipate => me.role == PlatformRole.member;
+  bool get canParticipate => sessionRole == PlatformRole.member;
 
-  List<AppUser> get demoAccounts => [
-    for (final id in SeedData.demoAccountIds) userById(id)!,
-  ];
+  List<AppUser> get demoAccounts => remote == null
+      ? SeedData.demoAccountIds
+            .map(userById)
+            .whereType<AppUser>()
+            .where((u) => u.role != PlatformRole.admin)
+            .toList()
+      : const [];
 
   void signIn(AppUser user) {
-    currentUser = user;
+    if (remote != null) return;
+    final account = userById(user.id);
+    if (account == null || account.role == PlatformRole.admin) return;
+    if (currentUser != null && currentUser!.id != account.id) {
+      _clearVehicleUpdates();
+      _routeRequest = null;
+      _navigation?.clear();
+      navigationVoice.reset();
+    }
+    _currentUser = account;
+    unawaited(_restoreBattery());
     notifyListeners();
   }
 
   void signOut() {
+    _clearSession();
     remote?.signOut().catchError((Object _) {});
-    _lastUser = currentUser;
-    currentUser = null;
+  }
+
+  void _clearSession() {
+    _sessionRevision++;
+    _refreshing = null;
+    _loadingUserId = null;
+    loading = false;
+    syncError = null;
+    _audit.clear();
+    _clearVehicleUpdates();
+    _routeRequest = null;
+    _stopLocation();
+    _navigation?.clear();
+    navigationVoice.reset();
+    _lastUser = currentUser ?? _lastUser;
+    _currentUser = null;
     notifyListeners();
   }
 
-  void setBattery(double pct) {
-    batteryPct = pct;
+  @override
+  void setBattery(double pct, {Vehicle? vehicle}) {
+    final key = batteryKey(currentUser, vehicle: vehicle);
+    if (key == null) return;
+    _batteries.record(key, pct, now);
     notifyListeners();
   }
 
   void setVehicle(Vehicle vehicle) {
+    if (vehicle.id != me.vehicle?.id) _closePilot();
     if (me.vehicle?.name != vehicle.name) {
       me.verification = VerificationStatus.none;
     }
     me.vehicle = vehicle;
+    unawaited(_restoreBattery());
     // The server resets verification when the vehicle changes.
     final id = vehicle.id;
     final userId = me.id;
@@ -405,6 +967,7 @@ class AppState extends ChangeNotifier {
   String userName(String id) => userById(id)?.name ?? 'Former member';
   Community? communityById(String id) =>
       communities.where((c) => c.id == id).firstOrNull;
+  @override
   Station? stationById(String? id) =>
       stations.where((s) => s.id == id).firstOrNull;
   ServiceProvider? providerById(String id) =>
@@ -412,8 +975,9 @@ class AppState extends ChangeNotifier {
 
   // ─────────────────── M1 Community & Tribe Management ───────────────────
 
-  GroupRole? roleIn(Community c) => c.members[me.id];
-  bool isMemberOf(Community c) => c.members.containsKey(me.id);
+  GroupRole? roleIn(Community c) =>
+      sessionRole == null ? null : c.members[me.id];
+  bool isMemberOf(Community c) => roleIn(c) != null;
   bool isLeaderOf(Community c) => roleIn(c) == GroupRole.leader;
 
   /// Leaders and officers manage their own community or tribe.
@@ -537,7 +1101,12 @@ class AppState extends ChangeNotifier {
 
   /// Only the leader assigns officers.
   void setRole(Community c, String userId, GroupRole role) {
-    if (!isLeaderOf(c) || role == GroupRole.leader) return;
+    if (!isLeaderOf(c) ||
+        !c.members.containsKey(userId) ||
+        userId == me.id ||
+        role == GroupRole.leader) {
+      return;
+    }
     c.members[userId] = role;
     final row = _membership(c, userId);
     _push((r) => r.update('community_members', {'role': role.name}, row));
@@ -1101,17 +1670,36 @@ class AppState extends ChangeNotifier {
   }
 
   /// Reports a leader or officer reviews: open ones in groups they manage.
-  List<ContentReport> reportsForLeader(Community c) => reports
-      .where((r) => r.communityId == c.id && r.status == ReportStatus.open)
-      .toList();
+  List<ContentReport> reportsForLeader(Community c) {
+    if (sessionRole == null || !canManage(c)) return const [];
+    return reports
+        .where((r) => r.communityId == c.id && r.status == ReportStatus.open)
+        .toList();
+  }
 
   /// Reports waiting for the platform admin's final decision.
-  List<ContentReport> get reportsForAdmin =>
-      reports.where((r) => r.status == ReportStatus.escalated).toList();
+  List<ContentReport> get reportsForAdmin => isAdmin
+      ? reports.where((r) => r.status == ReportStatus.escalated).toList()
+      : const [];
 
   /// Leader review: remove the content, dismiss the report, or escalate it.
   /// The platform admin makes the final decision on escalated reports.
   void decideReport(ContentReport r, ReportStatus decision) {
+    if (sessionRole == null ||
+        !reports.contains(r) ||
+        decision == ReportStatus.open) {
+      return;
+    }
+    if (r.status == ReportStatus.escalated) {
+      if (!isAdmin || decision == ReportStatus.escalated) return;
+    } else {
+      final group = r.communityId == null
+          ? null
+          : communityById(r.communityId!);
+      if (r.status != ReportStatus.open || group == null || !canManage(group)) {
+        return;
+      }
+    }
     r.status = decision;
     _push(
       (s) =>
@@ -1302,6 +1890,7 @@ class AppState extends ChangeNotifier {
     return ChargingRules.recommend(
       vehicle: v,
       batteryPct: batteryPct,
+      reservePct: me.reservePct.toDouble(),
       lat: location.lat,
       lng: location.lng,
       stations: stations,
@@ -1337,22 +1926,37 @@ class AppState extends ChangeNotifier {
     now,
   ).where((c) => c.userId == me.id).firstOrNull;
 
-  /// The battery sheet has no station context. Check-ins are per station,
-  /// so use the most recent charging check-in belonging to this driver.
-  DateTime? get chargingUntil {
+  DateTime? get chargingUntil => chargingLightUntil(batteryFor());
+
+  /// Self-reports still drive the existing artwork. They never change
+  /// the vehicle's charging state or supersede a later stop or pause.
+  DateTime? chargingLightUntil(BatterySnapshot battery, {Station? atStation}) {
     final userId = currentUser?.id;
-    if (userId == null) return null;
+    if (userId == null ||
+        (battery.key != null && battery.key!.account != userId)) {
+      return null;
+    }
+    if (battery.charging != ChargingState.unknown) return battery.chargingUntil;
+    final time = now;
     DateTime? latest;
-    for (final station in stations) {
+    for (final station in atStation == null ? stations : [atStation]) {
       for (final entry in station.checkIns) {
-        if (entry.userId != userId || !entry.charging) continue;
+        if (entry.userId != userId ||
+            !entry.charging ||
+            entry.createdAt.isAfter(time)) {
+          continue;
+        }
         if (latest == null || entry.createdAt.isAfter(latest)) {
           latest = entry.createdAt;
         }
       }
     }
-    final end = latest?.add(ChargingRules.checkInExpiry);
-    return end != null && end.isAfter(now) ? end : null;
+    if (latest == null ||
+        (battery.chargingAt != null && !latest.isAfter(battery.chargingAt!))) {
+      return null;
+    }
+    final end = latest.add(ChargingRules.checkInExpiry);
+    return end.isAfter(time) ? end : null;
   }
 
   void checkIn(Station s, {required bool charging}) {
@@ -1451,14 +2055,19 @@ class AppState extends ChangeNotifier {
 
   // ───────────────────── M5 Admin & Community Insights ─────────────────────
 
-  List<Community> get pendingCommunities =>
-      communities.where((c) => c.status == ApprovalStatus.pending).toList();
+  List<Community> get pendingCommunities => isAdmin
+      ? communities.where((c) => c.status == ApprovalStatus.pending).toList()
+      : const [];
 
-  List<ServiceProvider> get pendingProviders =>
-      providers.where((p) => p.status == ApprovalStatus.pending).toList();
+  List<ServiceProvider> get pendingProviders => isAdmin
+      ? providers.where((p) => p.status == ApprovalStatus.pending).toList()
+      : const [];
 
-  List<AppUser> get pendingVerifications =>
-      users.where((u) => u.verification == VerificationStatus.pending).toList();
+  List<AppUser> get pendingVerifications => isAdmin
+      ? users
+            .where((u) => u.verification == VerificationStatus.pending)
+            .toList()
+      : const [];
 
   void decideCommunity(Community c, {required bool approve}) {
     if (!isAdmin) return;
@@ -1520,7 +2129,8 @@ class AppState extends ChangeNotifier {
   }
 
   void _log(String action) {
-    audit.add(AuditEntry(me.id, action, now));
+    if (!isAdmin) return;
+    _audit.add(AuditEntry(me.id, action, now));
     final row = {'actor_id': me.id, 'action': action};
     _push((r) => r.insert('audit_log', row));
   }

@@ -24,7 +24,7 @@ class SignInScreen extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          'Each sample account shows the app as one of the user roles in the proposal.',
+          'Explore the app with a sample account.',
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: AppColors.inkSoft),
         ),
@@ -71,7 +71,7 @@ class SignInScreen extends StatelessWidget {
           ),
         const SizedBox(height: 6),
         const NoticeBox(
-          'These are sample accounts with sample data. Run the app with your Supabase settings to register and sign in with email.',
+          'Email sign-in requires a Supabase connection.',
         ),
       ],
     );

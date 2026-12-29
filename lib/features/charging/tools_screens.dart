@@ -10,8 +10,12 @@ import '../../data/models.dart';
 import '../../data/seed_data.dart';
 import '../../domain/charging_rules.dart';
 import '../../domain/community_rules.dart';
+import '../../domain/route_comparison.dart';
 import '../../domain/route_planner.dart';
+import '../../domain/trip_plan.dart';
 import '../../state/app_state.dart';
+import '../../state/navigation_session.dart';
+import '../route/route_option_tile.dart';
 import '../shared/shared_widgets.dart';
 import 'station_detail_screen.dart';
 
@@ -31,7 +35,9 @@ class _DestinationField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.read<AppState>();
-    return Pressable(
+    return _TripField(
+      name: value?.name,
+      icon: 'pin',
       onTap: () async {
         final picked = await pickOption<Place>(
           context,
@@ -42,8 +48,30 @@ class _DestinationField extends StatelessWidget {
               'About ${km(Geo.roadKm(state.location.lat, state.location.lng, p.lat, p.lng))} by road',
           selected: value,
         );
-        if (picked != null) onPicked(picked);
+        if (picked != null && context.mounted) onPicked(picked);
       },
+    );
+  }
+}
+
+class _TripField extends StatelessWidget {
+  const _TripField({
+    required this.name,
+    required this.icon,
+    required this.onTap,
+    this.label,
+  });
+
+  final String? name;
+  final String icon;
+  final String? label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      label: label,
+      onTap: onTap,
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -54,13 +82,13 @@ class _DestinationField extends StatelessWidget {
         ),
         child: Row(
           children: [
-            const AppIcon('pin', size: 18, color: AppColors.inkSoft),
+            AppIcon(icon, size: 18, color: AppColors.inkSoft),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                value?.name ?? 'Choose a destination',
+                name ?? 'Choose a destination',
                 style: TextStyle(
-                  color: value == null ? AppColors.inkFaint : AppColors.ink,
+                  color: name == null ? AppColors.inkFaint : AppColors.ink,
                 ),
               ),
             ),
@@ -117,6 +145,7 @@ class _RangeCheckScreenState extends State<RangeCheckScreen> {
             lng: state.location.lng,
             destLat: dest.lat,
             destLng: dest.lng,
+            reservePct: state.me.reservePct.toDouble(),
           );
     return DetailScaffold(
       title: 'Round-trip range check',
@@ -157,6 +186,8 @@ class _RangeCheckScreenState extends State<RangeCheckScreen> {
                             child: Text(
                               check.passes
                                   ? 'You can get there and back'
+                                  : check.withinRange
+                                  ? 'Round trip would use your reserve'
                                   : v.hasEngine
                                   ? 'Not on electricity alone'
                                   : 'Not enough range for the round trip',
@@ -173,15 +204,15 @@ class _RangeCheckScreenState extends State<RangeCheckScreen> {
                       ),
                       InfoRow(
                         'battery',
-                        'Remaining range about ${km(check.rangeKm)}',
+                        'Remaining range about ${km(check.rangeKm)} · ${state.me.reservePct}% reserve',
                         color: AppColors.ink,
                       ),
                       InfoRow(
                         'charging',
-                        'Battery about ${check.batteryOnArrival.round()}% on arrival and ${check.batteryAfterRoundTrip.round()}% after the round trip',
+                        'Battery about ${check.batteryOnArrival.floor()}% on arrival and ${check.batteryAfterRoundTrip.floor()}% after the round trip',
                         color: AppColors.ink,
                       ),
-                      if (!check.passes && v.hasEngine)
+                      if (!check.withinRange && v.hasEngine)
                         const InfoRow(
                           'info',
                           'Your vehicle\'s engine can extend the range beyond the electric-only figure.',
@@ -198,112 +229,172 @@ class _RangeCheckScreenState extends State<RangeCheckScreen> {
   }
 }
 
-/// Checks a trip in a list view. It uses the same planner as the Route tab
-/// (`AppState.routeService`): up to two charging stops, the driver's safety
-/// reserve and charge-to level, and Mapbox road distances when signed in.
-/// It shows the option the Route tab recommends.
+/// The list view and the map share a preview. A separate check opened
+/// during guidance is read-only with respect to the active journey.
 class TripCheckScreen extends StatefulWidget {
-  const TripCheckScreen({super.key});
+  const TripCheckScreen({
+    super.key,
+    this.onChangeOrigin,
+    this.onChangeDestination,
+    this.onBattery,
+    this.onSelect,
+  });
+
+  final VoidCallback? onChangeOrigin;
+  final VoidCallback? onChangeDestination;
+  final VoidCallback? onBattery;
+  final ValueChanged<int>? onSelect;
 
   @override
   State<TripCheckScreen> createState() => _TripCheckScreenState();
 }
 
 class _TripCheckScreenState extends State<TripCheckScreen> {
-  Place? _dest;
-
-  /// Options for the current inputs, and the inputs they were planned for.
-  Future<List<RouteOption>>? _options;
-  String? _planKey;
-
-  String _keyFor(AppState state, Place dest) => [
-    dest.name,
-    state.location.lat,
-    state.location.lng,
-    state.batteryPct.round(),
-    state.me.vehicle?.name,
-    state.me.chargeToPct,
-    state.me.reservePct,
-  ].join('|');
+  late final _state = context.read<AppState>();
+  late final _independent = _state.navigation.navigating;
+  late final _preview = _independent
+      ? NavigationSession(_state)
+      : _state.navigation;
+  bool _expanded = true;
 
   @override
-  Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final v = state.me.vehicle!;
-    final here = state.location;
-    final dest = _dest;
-    final text = Theme.of(context).textTheme;
-    if (dest != null && _keyFor(state, dest) != _planKey) {
-      _planKey = _keyFor(state, dest);
-      _options = state.routeService.plan(
-        origin: here,
-        destination: dest,
-        vehicle: v,
-        batteryPct: state.batteryPct,
-        stations: state.stations,
-        now: state.now,
-        chargeToPct: state.me.chargeToPct.toDouble(),
-        reservePct: state.me.reservePct.toDouble(),
-      );
-    }
+  void dispose() {
+    if (_independent) _preview.dispose();
+    super.dispose();
+  }
 
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _preview,
+    builder: (context, _) => _buildTrip(context),
+  );
+
+  Widget _buildTrip(BuildContext context) {
+    final state = context.watch<AppState>();
+    final v = state.me.vehicle;
+    final plan = _preview.plan;
+    final dest = plan?.destination;
+    final origin = _preview.customOrigin;
+    final text = Theme.of(context).textTheme;
+    final ready = _preview.phase == TripPhase.preview && !_preview.needsRefresh;
     return DetailScaffold(
-      title: 'Trip check',
-      bottom: dest == null
+      title: _independent ? 'Trip check' : 'Plan trip',
+      bottom: !ready
           ? null
           : AppButton(
-              label: 'Plan this route',
+              label: _independent ? 'Return to navigation' : 'View on map',
               icon: 'route',
               expand: true,
-              // The Route tab shows every option on the map and navigates.
-              onTap: () => routeInApp(context, dest),
+              onTap: () => Navigator.of(context).maybePop(),
             ),
       children: [
-        const _StartLine(),
-        const SizedBox(height: 12),
-        _DestinationField(
-          value: _dest,
-          onPicked: (p) => setState(() => _dest = p),
-        ),
-        const SizedBox(height: 10),
-        InfoRow(
-          'sliders',
-          'Keeps a ${state.me.reservePct}% safety reserve and charges to ${state.me.chargeToPct}% at each stop. Change these on the Route tab or in My EV.',
-        ),
-        const SizedBox(height: 10),
-        dest == null
-            ? const EmptyState(
-                icon: 'route',
-                title: 'Choose a destination',
-                message: 'If the trip is beyond your range, up to two compatible charging stops within 2 km of the route are suggested, as on the Route tab.',
-              )
-            : FutureBuilder<List<RouteOption>>(
-                key: ValueKey(_planKey),
-                future: _options,
-                builder: (context, snapshot) {
-                  final options = snapshot.data;
-                  if (options == null) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: AppLoadingIndicator(label: 'Finding routes'),
-                      ),
-                    );
-                  }
-                  return FadeIn(
-                    child: _TripResult(
-                      options: options,
-                      vehicle: v,
-                      here: here,
-                      dest: dest,
-                    ),
-                  );
-                },
+        if (!_independent && widget.onChangeOrigin != null) ...[
+          _TripField(
+            label: 'Change starting point',
+            icon: 'route',
+            name:
+                origin?.name ??
+                (state.locationIsLive ? 'Your location' : state.location.name),
+            onTap: widget.onChangeOrigin!,
+          ),
+          if (origin != null && state.locationIsLive)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => _preview.setOrigin(null),
+                child: const Text('Use current location'),
               ),
+            )
+          else if (origin != null)
+            const InfoRow(
+              'info',
+              'Custom start. You can simulate this trip from the map.',
+            )
+          else if (!state.locationIsLive)
+            const InfoRow(
+              'info',
+              'Using a reference point until your location is available.',
+            ),
+        ] else if (v != null)
+          const _StartLine(),
+        const SizedBox(height: 12),
+        if (!_independent && widget.onChangeDestination != null)
+          _TripField(
+            label: 'Change destination',
+            icon: 'pin',
+            name: dest?.name,
+            onTap: widget.onChangeDestination!,
+          )
+        else
+          _DestinationField(value: dest, onPicked: _preview.open),
+        const SizedBox(height: 10),
+        if (v != null) ...[
+          if (!_independent && widget.onBattery != null)
+            SectionHeader(
+              '${v.name} · ${state.batteryPct.round()}%',
+              action: 'Edit battery',
+              onAction: widget.onBattery,
+            ),
+          InfoRow(
+            'sliders',
+            '${state.me.reservePct}% safety reserve · Charge to ${state.me.chargeToPct}% at each stop',
+          ),
+        ] else if (_preview.option?.note == null)
+          const InfoRow(
+            'info',
+            'Add a vehicle in My EV to check range and charging stops.',
+          ),
+        const SizedBox(height: 10),
+        if (plan == null)
+          EmptyState(
+            icon: 'route',
+            title: 'Choose a destination',
+            message: v == null
+                ? 'Preview travel time and distance before leaving.'
+                : 'If the trip is beyond your range, up to two compatible charging stops within 2 km of the route are suggested.',
+          )
+        else if (_preview.phase == TripPhase.loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 32),
+            child: Center(child: AppLoadingIndicator(label: 'Finding routes')),
+          )
+        else if (!ready) ...[
+          Text(
+            _preview.needsRefresh
+                ? 'Your starting location changed.'
+                : _preview.phase == TripPhase.empty
+                ? 'No routes found for this trip.'
+                : 'Could not load routes. Check your connection and try again.',
+          ),
+          AppButton(
+            label: _preview.needsRefresh ? 'Refresh route' : 'Retry',
+            onTap: _preview.retry,
+          ),
+        ] else ...[
+          if (_preview.options.length > 1) ...[
+            const SectionHeader('Route options'),
+            for (final (i, option) in _preview.options.indexed)
+              RouteOptionTile(
+                option: option,
+                selected: i == _preview.selected,
+                comparison: _preview.comparison!,
+                onTap: () => (widget.onSelect ?? _preview.select)(i),
+              ),
+          ],
+          FadeIn(
+            child: _TripResult(
+              plan: plan,
+              shown: _preview.option!,
+              onward: _preview.comparison!.onward(_preview.option!),
+              expanded: _expanded,
+              onToggle: () => setState(() => _expanded = !_expanded),
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         Text(
           state.isRemote
-              ? 'Signed in, distances and times come from Mapbox road data when available; otherwise they are estimates and marked as such. Traffic changes and temperature are not accounted for.'
+              ? 'Road routes use Mapbox when available. Estimates are marked. Traffic changes and temperature are not accounted for.'
               : _estimateNote,
           style: text.bodySmall,
         ),
@@ -312,34 +403,42 @@ class _TripCheckScreenState extends State<TripCheckScreen> {
   }
 }
 
-/// The recommended option (the first feasible one, as on the Route tab), or
-/// the best attempt when none is feasible.
 class _TripResult extends StatelessWidget {
   const _TripResult({
-    required this.options,
-    required this.vehicle,
-    required this.here,
-    required this.dest,
+    required this.plan,
+    required this.shown,
+    required this.onward,
+    required this.expanded,
+    required this.onToggle,
   });
 
-  final List<RouteOption> options;
-  final Vehicle vehicle;
-  final Place here;
-  final Place dest;
+  final TripPlan plan;
+  final RouteOption shown;
+  final OnwardCheck? onward;
+  final bool expanded;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final text = Theme.of(context).textTheme;
-    final best = options.where((o) => o.feasible).firstOrNull;
-    final shown = best ?? options.firstOrNull;
-    if (shown == null) return const SizedBox.shrink();
     final stops = shown.stops;
-    final range = ChargingRules.remainingRangeKm(vehicle, state.batteryPct);
-    final title = best == null
-        ? vehicle.hasEngine
-              ? 'Not on electricity alone'
-              : 'Not feasible with up to two stops'
+    final vehicle = plan.vehicle;
+    final here = plan.origin;
+    final dest = plan.destination;
+    final arrival = state.now.add(Duration(minutes: shown.minutes.round()));
+    final lastLeg = shown.legKm(stops.length);
+    final reserve = plan.reservePct.toDouble();
+    final usable = vehicle == null
+        ? 0.0
+        : ChargingRules.usableRangeKm(vehicle, plan.batteryPct, reserve);
+    final requiredStart = vehicle == null
+        ? 0
+        : ChargingRules.requiredDeparturePct(vehicle, shown.legKm(0), reserve);
+    final title = vehicle == null
+        ? 'Trip overview'
+        : !shown.feasible
+        ? 'Outside your battery or reserve limits'
         : stops.isEmpty
         ? 'Feasible without charging'
         : 'Feasible with ${plural(stops.length, 'charging stop')}';
@@ -348,7 +447,9 @@ class _TripResult extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         AppCard(
-          color: best == null
+          color: vehicle == null
+              ? AppColors.cyanSoft
+              : !shown.feasible
               ? AppColors.dangerSoft
               : stops.isEmpty
               ? AppColors.successSoft
@@ -361,80 +462,212 @@ class _TripResult extends StatelessWidget {
               const SizedBox(height: 10),
               InfoRow(
                 'route',
-                '${shown.estimated ? 'About ' : ''}${km(shown.km)}${shown.estimated ? ' (estimated)' : ' by road'}, ${minutes(shown.minutes)} including charging; your range is about ${km(range)}',
+                '${navigationDistance(shown.km)} ${shown.estimated ? '(estimated)' : 'by road'} · ${minutes(shown.minutes)} total',
                 color: AppColors.ink,
               ),
-              if (shown.batteryOnArrival != null)
+              if (stops.isNotEmpty)
+                InfoRow(
+                  'charging',
+                  '${minutes(shown.driveMinutes)} driving · ${minutes(shown.chargeMinutes)} charging',
+                ),
+              if (shown.feasible || vehicle == null || vehicle.hasEngine)
+                InfoRow(
+                  'clock',
+                  'Leave now · Arrive around ${fmtDateTime(arrival)}',
+                ),
+              if (vehicle != null)
                 InfoRow(
                   'battery',
-                  'About ${shown.batteryOnArrival!.round()}% left on arrival',
+                  'Starting${vehicle.hasEngine ? ' electric' : ''} range about ${navigationDistance(ChargingRules.remainingRangeKm(vehicle, plan.batteryPct))} · ${navigationDistance(usable)} before the ${plan.reservePct}% reserve',
+                ),
+              if (vehicle != null &&
+                  shown.feasible &&
+                  shown.batteryOnArrival != null)
+                InfoRow(
+                  'battery',
+                  'About ${shown.batteryOnArrival!.floor()}% left on arrival · '
+                      '${drivingEnergy(ChargingRules.energyKwh(vehicle, shown.km))} estimated for driving',
                   color: AppColors.ink,
                 ),
+              if (onward case final check?) ...[
+                InfoRow(
+                  'route',
+                  _returnAdvice(check, vehicle!.hasEngine),
+                  color: AppColors.ink,
+                ),
+                if (check.charger case final point?)
+                  InfoRow(
+                    'charging',
+                    '${point.station.name} · about ${navigationDistance(point.roadKm)} from the destination · '
+                        '${point.batteryOnArrival.floor()}% on arrival · ${point.condition.label}',
+                  )
+                else if (!check.canReturn)
+                  InfoRow(
+                    'alert',
+                    check.needsEarlierCharge
+                        ? 'No listed compatible charger within reserve after arrival. Consider charging earlier.'
+                        : 'No suitable charger listed. Check charging access at your destination.',
+                  ),
+              ],
               if (shown.note != null)
                 InfoRow('info', shown.note!, color: AppColors.ink),
+              if (vehicle != null && requiredStart > plan.batteryPct)
+                InfoRow(
+                  'charging',
+                  requiredStart > 100
+                      ? 'This leg needs another charging stop even at full charge.'
+                      : 'Start with at least $requiredStart% to reach ${stops.isEmpty ? 'the destination' : 'the first stop'} with your reserve.',
+                  color: AppColors.ink,
+                ),
             ],
           ),
         ),
-        for (final (i, stop) in stops.indexed) ...[
-          const SizedBox(height: 12),
-          AppCard(
-            onTap: () => pushScreen(
-              context,
-              StationDetailScreen(stationId: stop.station.id),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Tag(
-                  stops.length == 1
-                      ? 'Suggested charging stop'
-                      : 'Charging stop ${i + 1} of ${stops.length}',
-                  tone: Tone.teal,
-                  icon: 'charging',
-                ),
-                const SizedBox(height: 10),
-                Text(stop.station.name, style: text.titleSmall),
-                InfoRow(
-                  'route',
-                  '${km(stop.kmFromPrevious)} from the ${i == 0 ? 'start' : 'previous stop'}, arriving at about ${stop.arriveBattery.round()}%',
-                ),
-                InfoRow(
-                  'charging',
-                  'Charge to ${stop.chargeToPct.round()}%, about ${minutes(stop.chargeMinutes)}',
-                ),
-                InfoRow(
-                  'info',
-                  ChargingRules.condition(stop.station, state.now).label,
+        SectionHeader(
+          'Itinerary',
+          action: expanded ? 'Hide' : 'Show',
+          onAction: onToggle,
+        ),
+        AppReveal(
+          expanded: expanded,
+          builder: (_) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InfoRow(
+                'route',
+                'From ${here.name}${vehicle == null ? '' : ' · ${plan.batteryPct.round()}%'}',
+              ),
+              for (final (i, stop) in stops.indexed) ...[
+                const SizedBox(height: 12),
+                AppCard(
+                  onTap: () => pushScreen(
+                    context,
+                    StationDetailScreen(stationId: stop.station.id),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Tag(
+                          stops.length == 1
+                              ? 'Suggested charging stop'
+                              : 'Charging stop ${i + 1} of ${stops.length}',
+                          tone: Tone.teal,
+                          icon: 'charging',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(stop.station.name, style: text.titleSmall),
+                      InfoRow(
+                        'route',
+                        '${navigationDistance(stop.kmFromPrevious)} from the ${i == 0 ? 'start' : 'previous stop'}, arriving at about ${stop.arriveBattery.floor()}%',
+                      ),
+                      InfoRow(
+                        'charging',
+                        stop.chargeMinutes > 0
+                            ? 'Charge to ${stop.chargeToPct.round()}%, about ${minutes(stop.chargeMinutes)}'
+                            : 'No charge needed at this stop.',
+                      ),
+                      if (vehicle != null)
+                        _StopRange(
+                          stop: stop,
+                          vehicle: vehicle,
+                          nextKm: shown.legKm(i + 1),
+                          reserve: reserve,
+                          now: state.now,
+                        ),
+                    ],
+                  ),
                 ),
               ],
-            ),
-          ),
-        ],
-        if (stops.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          StationMap(
-            height: 160,
-            me: here,
-            route: [here, for (final s in stops) s.place, dest],
-            pins: [
-              for (final s in stops)
-                MapPin(
-                  lat: s.station.lat,
-                  lng: s.station.lng,
-                  label: s.station.name,
-                  tone: Tone.teal,
+              const SizedBox(height: 10),
+              InfoRow(
+                'pin',
+                'To ${dest.name} · ${navigationDistance(lastLeg)} from the ${stops.isEmpty ? 'start' : 'previous stop'}',
+              ),
+              if (stops.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                StationMap(
+                  height: 160,
+                  me: here,
+                  route: [here, for (final s in stops) s.place, dest],
+                  pins: [
+                    for (final s in stops)
+                      MapPin(
+                        lat: s.station.lat,
+                        lng: s.station.lng,
+                        label: s.station.name,
+                        tone: Tone.teal,
+                      ),
+                    MapPin(lat: dest.lat, lng: dest.lng, label: dest.name),
+                  ],
                 ),
-              MapPin(lat: dest.lat, lng: dest.lng, label: dest.name),
+              ],
             ],
           ),
-        ],
-        if (options.length > 1) ...[
-          const SizedBox(height: 10),
-          Text(
-            '${plural(options.length - 1, 'other option')} on the Route tab.',
-            style: text.bodySmall,
-          ),
-        ],
+        ),
+      ],
+    );
+  }
+}
+
+String _returnAdvice(OnwardCheck check, bool hasEngine) {
+  final label = hasEngine ? 'Electric return' : 'Return';
+  if (check.canReturn) {
+    return '$label estimate · ${check.returnPct.floor()}% left after the same distance back without recharging.';
+  }
+  return check.departurePct > 100
+      ? '$label estimate · plan a charging stop even if you leave at 100%.'
+      : '$label estimate · leave the destination with at least ${check.departurePct}% to keep your reserve.';
+}
+
+class _StopRange extends StatelessWidget {
+  const _StopRange({
+    required this.stop,
+    required this.vehicle,
+    required this.nextKm,
+    required this.reserve,
+    required this.now,
+  });
+
+  final ChargingStop stop;
+  final Vehicle vehicle;
+  final double nextKm;
+  final double reserve;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final station = stop.station;
+    final plug = ChargingRules.tripConnector(vehicle, station);
+    final waiting = ChargingRules.waitingCount(station, now);
+    final power = plug?.powerKw;
+    final requiredPct = ChargingRules.requiredDeparturePct(
+      vehicle,
+      nextKm,
+      reserve,
+    );
+    final meetsTarget = stop.chargeToPct >= requiredPct;
+    return Column(
+      children: [
+        InfoRow(
+          'info',
+          [
+            if (plug != null && power != null)
+              '${plug.type.label} · ${chargingPower(power)}',
+            ChargingRules.condition(station, now).label,
+            if (waiting > 0) '$waiting waiting now · Queue time excluded',
+          ].join(' · '),
+        ),
+        InfoRow(
+          'battery',
+          requiredPct > 100
+              ? 'This leg needs another stop even at full charge.'
+              : meetsTarget
+              ? 'Next leg ${navigationDistance(nextKm)} · Leave with at least $requiredPct% including reserve'
+              : 'Raise your charge target to at least $requiredPct% for the next leg.',
+          color: meetsTarget ? AppColors.inkSoft : AppColors.danger,
+        ),
       ],
     );
   }

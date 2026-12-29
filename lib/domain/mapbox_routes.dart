@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../data/models.dart';
+import 'charging_rules.dart';
+import 'route_comparison.dart';
 import 'route_planner.dart';
 
 /// Calls a backend function by name with a JSON body (see
@@ -23,7 +25,7 @@ typedef CallFunction = Future<Map<String, dynamic>> Function(
 ///
 /// Anything that goes wrong (signed out, offline, limit reached, routing not
 /// set up) returns the estimates instead, which the screens label.
-class MapboxRouteService implements RouteService {
+class MapboxRouteService implements TrafficService {
   const MapboxRouteService(
     this._call, {
     this.estimator = const EstimatedRouteService(),
@@ -36,6 +38,84 @@ class MapboxRouteService implements RouteService {
 
   @override
   bool get isEstimate => false;
+
+  /// One driving-traffic request for the remaining itinerary. Asking for
+  /// direct alternatives allows a manually selected road to match too.
+  @override
+  Future<List<double>?> remainingLegMinutes({
+    required RouteOption route,
+    required Place origin,
+    required Place destination,
+    required double traveledKm,
+  }) async {
+    if (route.estimated || traveledKm >= route.legKm(0)) return null;
+    final reply = await _call(function, {
+      'alternatives': route.stops.isEmpty,
+      'routes': [
+        [
+          for (final p in [
+            origin,
+            for (final s in route.stops) s.place,
+            destination,
+          ])
+            [p.lng, p.lat],
+        ],
+      ],
+    });
+    final results = reply['routes'];
+    if (results is! List || results.length != 1 || results.first is! Map) {
+      return null;
+    }
+    final primary = results.first as Map;
+    final alternatives = primary['alternatives'];
+    for (final road in [primary, if (alternatives is List) ...alternatives]) {
+      if (road is! Map || road['error'] != null) continue;
+      final encoded = road['geometry'], legs = road['legs'];
+      if (encoded is! String ||
+          legs is! List ||
+          legs.length != route.stops.length + 1) {
+        continue;
+      }
+      final line = decodePolyline(encoded);
+      // Directions returns full precision-six geometry. Only the new
+      // origin may be partway through a segment. Reject alternate streets
+      // even when they have the same length and endpoint.
+      if (line.length < 2 ||
+          line.length > route.points.length + 1 ||
+          Geo.haversineKm(
+                origin.lat,
+                origin.lng,
+                line.first.lat,
+                line.first.lng,
+              ) >
+              0.06) {
+        continue;
+      }
+      final offset = route.points.length - line.length;
+      bool sameRoad(int i) =>
+          line[i].lat == route.points[offset + i].lat &&
+          line[i].lng == route.points[offset + i].lng;
+      if (!line.skip(1).indexed.every((e) => sameRoad(e.$1 + 1))) continue;
+      final times = <double>[];
+      for (final (i, leg) in legs.indexed) {
+        if (leg is! Map) break;
+        final km = leg['km'], minutes = leg['minutes'];
+        final expected = route.legKm(i) - (i == 0 ? traveledKm : 0);
+        if (km is! num ||
+            !km.isFinite ||
+            km <= 0 ||
+            (km - expected).abs() > (i == 0 ? 0.1 : 0.01) ||
+            minutes is! num ||
+            !minutes.isFinite ||
+            minutes <= 0) {
+          break;
+        }
+        times.add(minutes.toDouble());
+      }
+      if (times.length == legs.length) return times;
+    }
+    return null;
+  }
 
   @override
   Future<List<RouteOption>> plan({
@@ -60,61 +140,157 @@ class MapboxRouteService implements RouteService {
     );
     if (estimates.isEmpty) return estimates;
 
-    List<dynamic> routes;
-    try {
-      final reply = await _call(function, {
-        'routes': [
-          for (final o in estimates)
-            [
-              for (final p in [
-                origin,
-                for (final s in o.stops) s.place,
-                destination,
-              ])
-                [p.lng, p.lat],
-            ],
-        ],
-      });
-      routes = reply['routes'] as List? ?? const [];
-    } catch (_) {
-      return estimates;
+    // When a stop is needed, get the road first so both remaining requests
+    // can check actual charger waypoints. Keep the single-batch fast path
+    // for in-range trips with optional top-ups.
+    final base = estimates.where((o) => o.stops.isEmpty).firstOrNull;
+    if (base == null) return estimates;
+    final initial = base.feasible ? estimates : [base];
+    Future<List<dynamic>?> request(List<RouteOption> candidates) async {
+      try {
+        final reply = await _call(function, {
+          'alternatives': candidates.any((o) => o.stops.isEmpty),
+          'routes': [
+            for (final o in candidates)
+              [
+                for (final p in [
+                  origin,
+                  for (final s in o.stops) s.place,
+                  destination,
+                ])
+                  [p.lng, p.lat],
+              ],
+          ],
+        });
+        final results = reply['routes'];
+        return results is List && results.length == candidates.length
+            ? results
+            : null;
+      } catch (_) {
+        return null;
+      }
     }
-    if (routes.length != estimates.length) return estimates;
 
-    // Detours are measured against the real direct route when it was asked
-    // for; otherwise the estimate's own figure stands.
-    final directIndex = estimates.indexWhere((o) => o.stops.isEmpty);
-    final directRoute = directIndex < 0 ? null : routes[directIndex];
-    final directKm = directRoute is Map && directRoute['km'] is num
-        ? (directRoute['km'] as num).toDouble()
-        : null;
+    final routes = await request(initial);
+    if (routes == null) return estimates;
 
-    return [
-      for (var i = 0; i < estimates.length; i++)
-        _withRoad(
-          estimates[i],
-          routes[i],
+    // Each reply slot still corresponds to one waypoint sequence. Older
+    // deployments omit the optional direct-road alternatives entirely.
+    final directIndex = initial.indexOf(base);
+    double? directKm;
+    RouteOption? read(RouteOption base, Object? raw, {String? label}) {
+      // Isolate malformed candidates, including missing or mistyped fields.
+      try {
+        return _withRoad(
+          base,
+          raw,
+          label: label ?? base.label,
           vehicle: vehicle,
           batteryPct: batteryPct,
           chargeToPct: chargeToPct,
           reservePct: reservePct,
           directKm: directKm,
-        ),
+        );
+      } on TypeError {
+        return null;
+      }
+    }
+
+    final raw = routes[directIndex];
+    final direct = read(base, raw);
+    directKm = direct?.km;
+    final options = [
+      for (final (i, candidate) in initial.indexed)
+        (i == directIndex ? direct : read(candidate, routes[i])) ?? candidate,
     ];
+    final extra = raw is Map ? raw['alternatives'] : null;
+    final seen = <String>{if (direct != null) raw['geometry'] as String};
+    var number = 1;
+    if (extra is List) {
+      for (final road in extra.take(2)) {
+        if (road is! Map || seen.contains(road['geometry'])) continue;
+        final other = read(base, road, label: 'Alternative $number');
+        if (other == null) continue;
+        seen.add(road['geometry'] as String);
+        if (options[directIndex].estimated) {
+          options[directIndex] = other;
+          directKm = other.km;
+        } else {
+          options.add(other);
+        }
+        number++;
+      }
+    }
+    if (directKm == null && initial.length == 1) return estimates;
+
+    final budget = EstimatedRouteService.maxOptions - initial.length;
+    if (vehicle != null &&
+        stations.isNotEmpty &&
+        budget > 0 &&
+        !options.any((o) => o.stops.isNotEmpty && o.feasible && !o.estimated)) {
+      final candidates = <RouteOption>[];
+      for (final road in options.where(
+        (o) => !o.estimated && o.stops.isEmpty,
+      )) {
+        for (final path in estimator.chargingOptions(
+          route: road,
+          vehicle: vehicle,
+          batteryPct: batteryPct,
+          stations: stations,
+          now: now,
+          chargeToPct: chargeToPct,
+          reservePct: reservePct,
+        )) {
+          if (!initial.any(path.sameStops) && !candidates.any(path.sameStops)) {
+            candidates.add(path);
+          }
+          if (candidates.length == budget) break;
+        }
+        if (candidates.length == budget) break;
+      }
+      if (candidates.isNotEmpty) {
+        final checked = await request(candidates);
+        // Projection is for discovery only. Never represent a projected
+        // waypoint as a verified road leg. Preserve offline estimates where
+        // the same sequence was independently feasible without Directions.
+        for (final (i, candidate) in candidates.indexed) {
+          final routed = read(candidate, checked?[i]);
+          final fallback = estimates
+              .where((o) => o.sameStops(candidate))
+              .firstOrNull;
+          if (routed != null || fallback != null) {
+            options.add(routed ?? fallback!);
+          }
+        }
+      }
+    }
+    // A shorter road leg may reach an optional charger above the target.
+    // Do not suggest a zero-energy detour when a direct road already works.
+    if (options.any((o) => !o.estimated && o.stops.isEmpty && o.feasible)) {
+      options.removeWhere((o) => o.stops.isNotEmpty && o.chargeMinutes == 0);
+    }
+    if (options.length <= EstimatedRouteService.maxOptions) return options;
+    return RouteComparison(
+      options,
+      now,
+      vehicle: vehicle,
+      destination: destination,
+      stations: stations,
+      reservePct: reservePct,
+    ).shortlist;
   }
 
-  /// [option] recomputed with the road route [road], or [option] unchanged
-  /// when [road] is an error.
-  RouteOption _withRoad(
+  RouteOption? _withRoad(
     RouteOption option,
     Object? road, {
+    required String label,
     required Vehicle? vehicle,
     required double batteryPct,
     required double chargeToPct,
     required double reservePct,
     required double? directKm,
   }) {
-    if (road is! Map || road['error'] != null) return option;
+    if (road is! Map || road['error'] != null) return null;
     final legs = [
       for (final l in road['legs'] as List? ?? const [])
         (
@@ -122,10 +298,21 @@ class MapboxRouteService implements RouteService {
           minutes: (l['minutes'] as num).toDouble(),
         ),
     ];
-    if (legs.length != option.stops.length + 1) return option;
+    if (legs.length != option.stops.length + 1 ||
+        legs.any(
+          (l) =>
+              !l.km.isFinite ||
+              l.km < 0 ||
+              !l.minutes.isFinite ||
+              l.minutes < 0,
+        )) {
+      return null;
+    }
     final line = decodePolyline(road['geometry'] as String? ?? '');
-    if (line.length < 2) return option;
+    if (line.length < 2) return null;
     final km = (road['km'] as num).toDouble();
+    final totalKm = legs.fold<double>(0, (sum, leg) => sum + leg.km);
+    if (!km.isFinite || km < 0 || (km - totalKm).abs() > 0.01) return null;
     final steps = [
       for (final s in road['steps'] as List? ?? const [])
         RouteStep(
@@ -136,13 +323,23 @@ class MapboxRouteService implements RouteService {
         ),
     ];
     final driveMinutes = legs.fold<double>(0, (sum, l) => sum + l.minutes);
+    if (!driveMinutes.isFinite ||
+        steps.any((s) => !s.atKm.isFinite || s.atKm < 0)) {
+      return null;
+    }
 
+    final summary = road['summary'];
+    final roadSummary = summary is String && summary.trim().isNotEmpty
+        ? summary.trim()
+        : null;
     if (vehicle == null) {
       return RouteOption(
-        label: option.label,
+        label: label,
+        roadSummary: roadSummary,
         points: line,
         km: km,
         driveMinutes: driveMinutes,
+        legDriveMinutes: [for (final leg in legs) leg.minutes],
         feasible: true,
         note: option.note,
         estimated: false,
@@ -150,61 +347,57 @@ class MapboxRouteService implements RouteService {
       );
     }
 
-    // Walk the legs with the road distances.
+    // Check each leg before crediting the next charge. A later top-up must
+    // never hide a breached reserve at an earlier stop.
     var battery = batteryPct;
-    var lowest = double.infinity;
+    String? warning;
     final stops = <ChargingStop>[];
-    for (var i = 0; i < option.stops.length; i++) {
-      final s = option.stops[i].station;
-      final arrive = _pctAfter(vehicle, battery, legs[i].km);
-      lowest = math.min(lowest, arrive);
-      final target = math.max(arrive, chargeToPct);
-      stops.add(
-        ChargingStop(
-          station: s,
-          kmFromPrevious: legs[i].km,
-          arriveBattery: arrive.clamp(0.0, 100.0),
-          chargeToPct: target,
-          chargeMinutes: EstimatedRouteService.chargeMinutesFor(
-            vehicle,
-            s,
-            arrive.clamp(0.0, 100.0),
-            target,
-          ),
-        ),
-      );
-      battery = target;
+    for (final (i, leg) in legs.indexed) {
+      final arrive = ChargingRules.arrivalPct(vehicle, battery, leg.km);
+      final station = i < option.stops.length ? option.stops[i].station : null;
+      if (arrive < reservePct && warning == null) {
+        final at = station?.name ?? 'the destination';
+        warning = arrive >= 0
+            ? 'Below your ${reservePct.round()}% safety reserve at $at.'
+            : vehicle.hasEngine
+            ? 'Beyond electric range before $at. The engine covers the rest.'
+            : 'Beyond your remaining range before $at.';
+      }
+      if (station == null) {
+        battery = arrive;
+      } else {
+        final stop = ChargingStop.planned(
+          vehicle,
+          station,
+          leg.km,
+          arrive,
+          chargeToPct,
+        );
+        stops.add(stop);
+        battery = stop.chargeToPct;
+      }
     }
-    final arrival = _pctAfter(vehicle, battery, legs.last.km);
-    lowest = math.min(lowest, arrival);
-    final feasible = lowest >= reservePct;
     return RouteOption(
-      label: option.label,
+      label: label,
+      roadSummary: roadSummary,
       points: line,
       km: km,
       driveMinutes: driveMinutes,
-      feasible: feasible,
+      legDriveMinutes: [for (final leg in legs) leg.minutes],
+      feasible: warning == null,
       stops: stops,
-      batteryOnArrival: arrival.clamp(0.0, 100.0),
-      detourKm: directKm == null
+      vehicle: vehicle,
+      batteryOnArrival: battery.clamp(0.0, 100.0),
+      detourKm: option.stops.isEmpty
+          ? 0
+          : directKm == null
           ? option.detourKm
           : math.max(0.0, km - directKm),
-      note: feasible
-          ? (option.stops.isEmpty ? null : option.note)
-          : lowest > 0
-          ? 'On these roads you would drop below your ${reservePct.round()}% safety reserve.'
-          : vehicle.hasEngine
-          ? 'Beyond electric range on these roads; the engine covers the rest.'
-          : 'Beyond your remaining range on these roads.',
-      estimated: false,
+      note: warning,
       steps: steps,
+      estimated: false,
     );
   }
-
-  /// Battery after [km], like `ChargingRules.pctAfter` but not clamped, so
-  /// a shortfall shows as a negative level.
-  static double _pctAfter(Vehicle v, double pct, double km) =>
-      pct - km * v.kwhPerKm / v.batteryKwh * 100;
 }
 
 /// Decodes an encoded polyline (Mapbox uses precision 6).
@@ -217,6 +410,9 @@ List<Place> decodePolyline(String encoded, {int precision = 6}) {
     do {
       if (index >= encoded.length) throw const FormatException('Bad polyline');
       b = encoded.codeUnitAt(index++) - 63;
+      if (b < 0 || b > 63 || shift > 30) {
+        throw const FormatException('Bad polyline');
+      }
       result |= (b & 0x1f) << shift;
       shift += 5;
     } while (b >= 0x20);
@@ -227,6 +423,7 @@ List<Place> decodePolyline(String encoded, {int precision = 6}) {
     while (index < encoded.length) {
       lat += next();
       lng += next();
+      if (lat.abs() > 90 * factor || lng.abs() > 180 * factor) return const [];
       out.add(Place('', lat / factor, lng / factor));
     }
   } on FormatException {

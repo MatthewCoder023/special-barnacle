@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart'
     show MapboxOptions;
 import 'package:material_ui/material_ui.dart';
@@ -10,10 +11,12 @@ import 'core/widgets/basics.dart';
 import 'core/widgets/brand.dart';
 import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
+import 'data/battery_readings.dart';
 import 'data/remote/supabase_store.dart';
 import 'features/auth/onboarding_screen.dart';
 import 'features/shell/app_shell.dart';
 import 'state/app_state.dart';
+import 'state/carplay_navigation.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,11 +30,17 @@ Future<void> main() async {
   // With Supabase settings the app uses the backend; without them it runs on
   // the bundled sample data. See README.md.
   final AppState state;
+  final batteries = BatteryReadings.local(
+    scope: SupabaseConfig.isConfigured ? SupabaseConfig.url : 'sample',
+  );
   if (SupabaseConfig.isConfigured) {
-    state = AppState.remote(await SupabaseStore.connect());
+    state = AppState.remote(
+      await SupabaseStore.connect(),
+      batteries: batteries,
+    );
     state.restoreSession();
   } else {
-    state = AppState();
+    state = AppState(batteries: batteries);
   }
 
   runApp(ChangeNotifierProvider.value(value: state, child: const EvyaheApp()));
@@ -61,6 +70,17 @@ class AppRoot extends StatefulWidget {
 }
 
 class _AppRootState extends State<AppRoot> with SingleTickerProviderStateMixin {
+  CarPlayNavigation? _carPlay;
+
+  @override
+  void initState() {
+    super.initState();
+    if (MapboxConfig.isConfigured &&
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      _carPlay = CarPlayNavigation(context.read<AppState>())..attach();
+    }
+  }
+
   // Share a single entrance across session restoration and onboarding.
   // No screen waits for the wordmark to finish.
   late final _intro = AnimationController(
@@ -81,6 +101,7 @@ class _AppRootState extends State<AppRoot> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    _carPlay?.dispose();
     _intro.dispose();
     super.dispose();
   }

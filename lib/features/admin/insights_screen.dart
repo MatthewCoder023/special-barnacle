@@ -19,7 +19,18 @@ class InsightsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final c = state.communityById(communityId)!;
+    final c = state.communityById(communityId);
+    if (c == null || state.sessionRole == null || !state.canManage(c)) {
+      return const DetailScaffold(
+        title: 'Community',
+        children: [
+          EmptyState(
+            icon: 'community',
+            title: 'This community is not available',
+          ),
+        ],
+      );
+    }
     final text = Theme.of(context).textTheme;
     final members = c.memberCount;
 

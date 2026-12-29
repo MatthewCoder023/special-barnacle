@@ -46,3 +46,25 @@ These [Flutter timing signals](https://api.flutter.dev/flutter/scheduler/Schedul
 |---|---|---|---|---|---:|---:|---:|---:|---|
 | iOS | | | | | | | | | Awaiting hardware |
 | Android | | | | | | | | | Awaiting hardware |
+
+## Live navigation field checks
+
+Run the repeatable checks first with `flutter test --no-pub test/gps_reliability_test.dart --name 'live drive replay'`. They use generated positions, a virtual clock, fixture Directions replies and simulated platform channels. They cover a 30-minute route, traffic loss and recovery, lock and unlock, a missed turn, a signal gap and arrival. They cannot establish actual GPS accuracy, audio output, power use or native background behavior.
+
+Use a physical iPhone and Android phone with the same revision, the normal app entry point, the existing [Mapbox configuration](mapbox-setup.md) and a signed-in test account. Confirm a fresh position, road geometry and **Start Navigation** before recording a live run. Keep sample mode and **Simulate drive** results separate. Set up while parked. A passenger can record observations and operate the phone. Observe naturally occurring detours and signal loss without creating hazardous conditions.
+
+| Scenario | Evidence to record |
+|---|---|
+| Departure and turns | Time to first reliable fix, whether the marker follows the correct road, missed or repeated instructions, camera behavior at a stop and after resuming |
+| Route changes | Whether old prompts stop after leaving the route, replacement starts at the latest fix, battery and destination carry over, ETA recovers after a connection gap |
+| Screen locked | Location continuity, current lock-screen cue, audible prompts, stale cue removal during a signal gap, recovery without duplicate announcements |
+| Audio interruption | While parked, check a call and audio output change. Record any replay of a stale maneuver, lost speech or music that fails to resume. |
+| EV stop | Compare estimated and indicated charge while parked. Check skip or confirmed departure and verify that a resolved stop stays excluded. Mark unavailable scenarios untested. |
+| Arrival or End route | One arrival announcement when applicable, removal of the driving display, no further guidance and no active navigation service |
+
+Record revision, model, OS, elapsed minutes, power mode, battery percentage before and after, charging state, heat warnings and unexpected pauses. Keep precise tracks, account identifiers and credentials out of reports. Mark each scenario passed, failed or untested separately for each phone.
+
+| Platform | Field run status |
+|---|---|
+| iOS | Pending physical validation |
+| Android | Pending physical validation |

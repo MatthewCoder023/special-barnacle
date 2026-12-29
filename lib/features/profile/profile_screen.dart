@@ -22,9 +22,7 @@ class ProfileScreen extends StatelessWidget {
     final state = context.watch<AppState>();
     final me = state.me;
     final text = Theme.of(context).textTheme;
-    final ownsVehicle =
-        me.role == PlatformRole.member || me.role == PlatformRole.guest;
-    final joins =
+    final showMemberTools =
         me.role == PlatformRole.member || me.role == PlatformRole.guest;
     final steps = state.profileSteps;
 
@@ -40,95 +38,33 @@ class ProfileScreen extends StatelessWidget {
       ],
       children: [
         AppCard(
-          color: AppColors.cyanLight,
           padding: const EdgeInsets.all(18),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Builder(
-                builder: (anchor) => Pressable(
-                  onTap: () => changePhoto(anchor),
-                  label: 'Change profile photo',
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: const BoxDecoration(
-                          color: AppColors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: ProfileAvatar(user: me, size: 70),
-                      ),
-                      Positioned(
-                        right: -2,
-                        bottom: -2,
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: AppColors.teal,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: AppColors.white,
-                              width: 2,
+              _Identity(user: me, email: state.accountEmail),
+              AppAnimatedSize(
+                child: steps.isEmpty
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Divider(height: 1),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Finish your profile',
+                              style: TextStyle(fontWeight: FontWeight.w600),
                             ),
-                          ),
-                          child: const AppIcon(
-                            'camera',
-                            size: 13,
-                            color: AppColors.navy,
-                          ),
+                            const SizedBox(height: 3),
+                            Text(steps.join(' · '), style: text.bodySmall),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(me.name, style: text.titleLarge),
-                    Text(
-                      [
-                        if (me.username != null) '@${me.username}',
-                        if (me.region.trim().isNotEmpty) me.region,
-                      ].join(' · '),
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        Tag(me.role.label, tone: Tone.teal),
-                        if (me.isVerified)
-                          const Tag(
-                            'Verified owner',
-                            tone: Tone.success,
-                            icon: 'check',
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
               ),
             ],
           ),
-        ),
-        AppAnimatedSize(
-          child: steps.isEmpty
-              ? const SizedBox(width: double.infinity)
-              : Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: NoticeBox(
-                    'Finish your profile: ${steps.join(', ').toLowerCase()}.',
-                    tone: Tone.teal,
-                    icon: 'profile',
-                  ),
-                ),
         ),
         const SizedBox(height: 16),
         _MenuGroup(
@@ -136,19 +72,18 @@ class ProfileScreen extends StatelessWidget {
             _MenuRow(
               icon: 'edit',
               title: 'Edit profile',
-              detail: 'Name, username and city',
               onTap: () => pushScreen(context, const EditProfileScreen()),
             ),
-            if (ownsVehicle)
+            if (showMemberTools)
               _MenuRow(
                 icon: 'car',
                 title: 'My EV',
                 detail: me.vehicle == null
-                    ? 'Add your vehicle and charging preferences'
-                    : '${me.vehicle!.name} · charge to ${me.chargeToPct}%, keep ${me.reservePct}%',
+                    ? 'Add a vehicle'
+                    : '${me.vehicle!.name} · ${me.chargeToPct}% target · ${me.reservePct}% reserve',
                 onTap: () => pushScreen(context, const VehicleScreen()),
               ),
-            if (joins)
+            if (showMemberTools)
               _MenuRow(
                 icon: 'community',
                 title: 'Communities and activity',
@@ -163,7 +98,7 @@ class ProfileScreen extends StatelessWidget {
           rows: [
             _MenuRow(
               icon: 'notifications',
-              title: 'Notifications',
+              title: 'Notification settings',
               detail: _summary({
                 'Community': me.notifyCommunity,
                 'Events': me.notifyEvents,
@@ -175,13 +110,11 @@ class ProfileScreen extends StatelessWidget {
             _MenuRow(
               icon: 'lock',
               title: 'Privacy',
-              detail: 'What other members can see',
               onTap: () => pushScreen(context, const PrivacyScreen()),
             ),
             _MenuRow(
               icon: 'shield',
               title: 'Password and security',
-              detail: 'Change your password',
               onTap: () => pushScreen(context, const ChangePasswordScreen()),
             ),
           ],
@@ -210,14 +143,6 @@ class ProfileScreen extends StatelessWidget {
               },
             ),
           ],
-        ),
-        const SizedBox(height: 14),
-        Text(
-          state.isRemote
-              ? 'EVyahe · pull down on any tab to reload.'
-              : 'EVyahe · sample data for development.',
-          textAlign: TextAlign.center,
-          style: text.bodySmall,
         ),
       ],
     );
@@ -251,6 +176,89 @@ class ProfileScreen extends StatelessWidget {
       selected: state.me,
     );
     if (picked != null) state.signIn(picked);
+  }
+}
+
+class _Identity extends StatelessWidget {
+  const _Identity({required this.user, required this.email});
+
+  final AppUser user;
+  final String? email;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final handle = user.username?.trim() ?? '';
+    final details = [
+      if (handle.isNotEmpty) '@$handle',
+      if (user.region.trim().isNotEmpty) user.region.trim(),
+    ].join(' · ');
+    final photo = Builder(
+      builder: (anchor) => Pressable(
+        onTap: () => changePhoto(anchor),
+        label: 'Change profile photo',
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            ProfileAvatar(user: user, size: 70),
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: const AppIcon('camera', size: 14),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked =
+            constraints.maxWidth < 260 ||
+            MediaQuery.textScalerOf(context).scale(14) > 19;
+        final align = stacked ? TextAlign.center : TextAlign.start;
+        final info = Column(
+          crossAxisAlignment: stacked
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: [
+            Text(user.name, textAlign: align, style: text.titleLarge),
+            if (email case final address?) ...[
+              const SizedBox(height: 4),
+              Text(
+                address,
+                textAlign: align,
+                style: text.bodyMedium?.copyWith(color: AppColors.inkSoft),
+              ),
+            ],
+            if (details.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(details, textAlign: align, style: text.bodySmall),
+            ],
+          ],
+        );
+        if (stacked) {
+          return Column(children: [photo, const SizedBox(height: 12), info]);
+        }
+        return Row(
+          children: [
+            photo,
+            const SizedBox(width: 16),
+            Expanded(child: info),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -297,13 +305,13 @@ class _MenuRow extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 13),
+        padding: const EdgeInsets.symmetric(vertical: 14),
         child: Row(
           children: [
             AppIcon(
               icon,
-              size: 19,
-              color: danger ? AppColors.danger : AppColors.cyanDeep,
+              size: 20,
+              color: danger ? AppColors.danger : AppColors.inkSoft,
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -318,18 +326,17 @@ class _MenuRow extends StatelessWidget {
                       color: color,
                     ),
                   ),
-                  if (detail != null)
-                    Text(
-                      detail!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                  if (detail != null) ...[
+                    const SizedBox(height: 3),
+                    Text(detail!, style: Theme.of(context).textTheme.bodySmall),
+                  ],
                 ],
               ),
             ),
-            if (!danger)
+            if (!danger) ...[
+              const SizedBox(width: 10),
               const AppIcon('chevron', size: 16, color: AppColors.inkFaint),
+            ],
           ],
         ),
       ),

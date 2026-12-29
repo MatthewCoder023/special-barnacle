@@ -42,10 +42,23 @@ class _StationsListState extends State<StationsList> {
         ).compareTo(Geo.haversineKm(here.lat, here.lng, b.lat, b.lng)),
       );
     final showAll = _all || vehicle == null;
+    final matching = vehicle == null
+        ? null
+        : state.stations
+              .where((s) => ChargingRules.compatible(vehicle, s))
+              .length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text(
+          [
+            plural(state.stations.length, 'station'),
+            if (matching != null) '$matching fit your connector',
+          ].join(' · '),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
         if (vehicle == null)
           const NoticeBox(
             'Add a vehicle in Profile to get compatible stations ranked for your connector and remaining range.',
@@ -79,6 +92,7 @@ class _StationsListState extends State<StationsList> {
                                   here.lng,
                                   s,
                                   now,
+                                  reservePct: state.me.reservePct.toDouble(),
                                 ),
                           compatible: vehicle == null
                               ? null
@@ -91,14 +105,15 @@ class _StationsListState extends State<StationsList> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (rec!.options.isEmpty && rec.fallback == null)
-                      const EmptyState(
+                      EmptyState(
                         icon: 'alert',
                         title: 'No compatible station within range',
-                        message: 'Nothing with your connector can be reached at this battery level.',
+                        message:
+                            'No suitable station found while keeping your ${state.me.reservePct}% reserve. Check All stations for details.',
                       ),
                     if (rec.fallback != null) ...[
                       const NoticeBox(
-                        'No station passes the round-trip check. This is the nearest compatible station you can reach one way.',
+                        'This is the nearest compatible station within reserve. Charge before returning.',
                         tone: Tone.warning,
                         icon: 'alert',
                       ),
@@ -157,6 +172,7 @@ class _StationCard extends StatelessWidget {
     final latest = ChargingRules.latestReport(s);
     final waiting = ChargingRules.waitingCount(s, now);
     final o = option;
+    final power = o?.connector?.powerKw;
     final text = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -186,11 +202,14 @@ class _StationCard extends StatelessWidget {
                   _Fact(km(o.roadKm), 'by road'),
                   _Fact(minutes(o.minutes), 'travel'),
                   _Fact(
-                    '${o.batteryAfterRoundTrip.round()}%',
+                    '${o.batteryAfterRoundTrip.floor()}%',
                     'after return',
                     warn: !o.passes,
                   ),
-                  _Fact('${s.maxPowerKw.round()} kW', 'max power'),
+                  _Fact(
+                    chargingPower(power ?? s.maxPowerKw),
+                    power == null ? 'max power' : 'matching plug',
+                  ),
                 ],
               ),
             const SizedBox(height: 10),

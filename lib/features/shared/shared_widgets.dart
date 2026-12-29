@@ -18,13 +18,11 @@ class TabPage extends StatelessWidget {
   const TabPage({
     super.key,
     required this.title,
-    this.subtitle,
     this.actions = const [],
     required this.children,
   });
 
   final String title;
-  final String? subtitle;
   final List<Widget> actions;
   final List<Widget> children;
 
@@ -51,26 +49,9 @@ class TabPage extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 14, 20, tabBarClearance),
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  if (subtitle != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        subtitle!,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                ],
-              ),
+              child: Text(title, style: Theme.of(context).textTheme.headlineMedium),
             ),
             for (final a in actions) ...[const SizedBox(width: 8), a],
           ],
@@ -118,32 +99,40 @@ class AuthorLine extends StatelessWidget {
     final state = context.read<AppState>();
     final user = state.userById(userId);
     final role = community?.members[userId];
-    return Row(
+    // Keep the author and avatar together. On narrow station cards let the
+    // badges and timestamp wrap instead of squeezing the name out of view.
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Avatar(
-          user?.initials ?? '?',
-          imageUrl: user?.avatarUrl,
-          imageBytes: user?.avatarBytes,
-          size: 30,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Avatar(
+              user?.initials ?? '?',
+              imageUrl: user?.avatarUrl,
+              imageBytes: user?.avatarBytes,
+              size: 30,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                user?.name ?? 'Former member',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            user?.name ?? 'Former member',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-        ),
-        if (user?.isVerified ?? false) ...[
-          const SizedBox(width: 6),
+        if (user?.isVerified ?? false)
           const Tag('Verified owner', tone: Tone.success, icon: 'check'),
-        ],
-        if (role == GroupRole.leader || role == GroupRole.officer) ...[
-          const SizedBox(width: 6),
+        if (role == GroupRole.leader || role == GroupRole.officer)
           Tag(role!.label, tone: Tone.teal),
-        ],
-        const SizedBox(width: 8),
         Text(timeAgo(at), style: Theme.of(context).textTheme.bodySmall),
       ],
     );

@@ -359,6 +359,7 @@ Future<T?> showAppSheet<T>(
   BuildContext context, {
   required String title,
   required WidgetBuilder builder,
+  bool fillHeight = false,
 }) {
   return showModalBottomSheet<T>(
     context: context,
@@ -413,6 +414,8 @@ Future<T?> showAppSheet<T>(
                 ),
               ),
               Flexible(
+                // Search stays anchored as asynchronous results arrive.
+                fit: fillHeight ? FlexFit.tight : FlexFit.loose,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                   child: builder(sheetContext),

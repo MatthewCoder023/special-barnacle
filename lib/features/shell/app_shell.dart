@@ -43,8 +43,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  static const _homeIndex = 2;
-  int _index = _homeIndex;
+  String _selected = _home.label;
 
   /// Asks the Community tab to show one of its views.
   final _communityView = ValueNotifier<String?>(null);
@@ -82,16 +81,16 @@ class _AppShellState extends State<AppShell> {
   };
 
   void _goTo(String label, String? communityView) {
-    final role = context.read<AppState>().me.role;
-    final i = _tabs(role).indexWhere((t) => t.$1.label == label);
-    if (i < 0) return;
+    final role = context.read<AppState>().sessionRole;
+    if (role == null) return;
+    if (!_tabs(role).any((t) => t.$1.label == label)) return;
     if (communityView != null) _communityView.value = communityView;
-    _select(i);
+    _select(label);
   }
 
-  void _select(int index) {
-    if (index == _index) return;
-    setState(() => _index = index);
+  void _select(String label) {
+    if (label == _selected) return;
+    setState(() => _selected = label);
   }
 
   @override
@@ -102,7 +101,8 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final role = context.select<AppState, PlatformRole>((s) => s.me.role);
+    final role = context.select<AppState, PlatformRole?>((s) => s.sessionRole);
+    if (role == null) return const SizedBox.shrink();
     // A change the server rejected, or a failed reload: tell the user once.
     final error = context.select<AppState, String?>((s) => s.syncError);
     if (error != null) {
@@ -116,15 +116,18 @@ class _AppShellState extends State<AppShell> {
       });
     }
     final tabs = _tabs(role);
+    // Roles can change during a session. Preserve the visible module when
+    // its position moves and leave a revoked console immediately.
+    if (!tabs.any((t) => t.$1.label == _selected)) _selected = _home.label;
+    final index = tabs.indexWhere((t) => t.$1.label == _selected);
     // Another screen asked for a route ("Route here"): show the Route tab,
     // which plans it.
     final routeRequest = context.select<AppState, Place?>(
       (s) => s.routeRequest,
     );
-    final routeTab = tabs.indexWhere((t) => t.$1.label == _route.label);
-    if (routeRequest != null && routeTab >= 0 && _index != routeTab) {
+    if (routeRequest != null && _selected != _route.label) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _select(routeTab);
+        if (mounted) _select(_route.label);
       });
     }
     return Scaffold(
@@ -137,17 +140,17 @@ class _AppShellState extends State<AppShell> {
             for (var i = 0; i < tabs.length; i++)
               IgnorePointer(
                 key: ValueKey(tabs[i].$1.label),
-                ignoring: i != _index,
+                ignoring: i != index,
                 child: _TabFade(
-                  selected: i == _index,
+                  selected: i == index,
                   child: ExcludeSemantics(
-                    excluding: i != _index,
+                    excluding: i != index,
                     child: ExcludeFocus(
-                      excluding: i != _index,
+                      excluding: i != index,
                       child: HeroMode(
-                        enabled: i == _index,
+                        enabled: i == index,
                         child: TickerMode(
-                          enabled: i == _index,
+                          enabled: i == index,
                           child: tabs[i].$2,
                         ),
                       ),
@@ -160,8 +163,8 @@ class _AppShellState extends State<AppShell> {
       ),
       bottomNavigationBar: AppTabBar(
         tabs: [for (final t in tabs) t.$1],
-        index: _index,
-        onChanged: _select,
+        index: index,
+        onChanged: (i) => _select(tabs[i].$1.label),
       ),
     );
   }
