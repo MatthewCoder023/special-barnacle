@@ -2,9 +2,9 @@
 
 A community-centered information system for electric vehicle owner communities in the Philippines. Flutter app for iOS and Android.
 
-Requirements come from the approved EVyahe proposal: six modules (M1 to M6) and features F1 to F32. A read-only copy for developers is kept outside this repository in `~/Desktop/EVyahe Thesis/Proposal Reference/EVyahe-Proposal.md`. The app runs on a Supabase backend, or on bundled sample data when started without backend settings. Maps, place search and road routing use Mapbox, limited to Luzon (setup: `docs/mapbox-setup.md`).
+The app supports Supabase and bundled sample accounts. Maps, place search and road routing use Mapbox within Luzon.
 
-Developer docs are in `docs/`: `system-documentation.md` (how the whole system works, as reviewed on 5 December 2026, with review findings), `mapbox-setup.md` (Mapbox tokens, limits and pricing), `codebase-assessment.md` (feature status against F1 to F32 and the prioritized roadmap) and `ui-rules.md` (motion and interaction rules). Design references (screenshots and icon sources) are in `../design-references/`.
+[System overview](docs/system-documentation.md) · [Mapbox setup](docs/mapbox-setup.md) · [UI rules](docs/ui-rules.md) · [Motion profiling](docs/motion-profiling.md)
 
 ## Run
 
@@ -19,17 +19,7 @@ flutter test
 
 The sign-in screen offers one sample account per role: member, community leader, guest, service provider and platform administrator.
 
-### Building on a Mac with iCloud Desktop sync
-
-If the project sits in a folder that iCloud syncs (Desktop or Documents), the iOS build fails with `Uncategorized (Xcode): Exited with status code 255`. The verbose log shows `Failed to codesign ... Flutter.framework` and `resource fork, Finder information, or similar detritus not allowed`: iCloud tags the built framework folder with metadata that code signing rejects.
-
-On this machine `build` is a symlink to `~/Library/Caches/evyahe-build`, which iCloud does not sync, and the build works. `flutter clean` deletes that symlink, so recreate it afterwards:
-
-```bash
-mkdir -p ~/Library/Caches/evyahe-build && rm -rf build && ln -s ~/Library/Caches/evyahe-build build
-```
-
-Moving the whole project to a folder outside iCloud (for example `~/Developer/evyahe`) removes the problem for good and needs no symlink.
+If iCloud sync causes an iOS code signing error about resource forks or Finder information, build from a checkout outside synced folders, such as `~/Developer/evyahe`.
 
 ## Navigation
 
@@ -62,7 +52,7 @@ The six modules of the approved proposal, and where each lives. Code comments st
 | M5 Analytics | F21–F27 | `tools_screens.dart` (cost comparison), `lib/features/admin/insights_screen.dart` | Home, public charging and fuel cost comparison; coverage and station reliability on the leader dashboard. Vehicle records and the platform dashboard are not built yet |
 | M6 Admin | F28–F32 | `lib/features/admin` | Roles, approvals of communities and listings, owner verification, moderation queue, reference data, audit log |
 
-See `docs/codebase-assessment.md` for which features are done, partial or missing.
+The [November 2026 assessment](docs/codebase-assessment.md) records the original feature review and roadmap.
 
 ## Structure
 

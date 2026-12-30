@@ -49,7 +49,7 @@ If it ever leaks or is abused, rotate it in the console and update
 
 ## 2. Put the token in `mapbox.json` **[You]**
 
-In `~/Desktop/EVyahe/evyahe`:
+Run this command from the project root.
 
 ```bash
 cp mapbox.example.json mapbox.json

@@ -18,11 +18,6 @@ migrate_working_dir/
 *.iws
 .idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id
@@ -30,7 +25,8 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
-/build/
+/build
+/tool/brand/out/
 /coverage/
 
 # Symbolication related
@@ -47,12 +43,20 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Supabase project settings (copy supabase.example.json)
+# Local settings and secrets. Keep the setup templates versioned.
+.env
+.env.*
+!.env.example
+!.env.*.example
 /supabase.json
-
-# Mapbox public token (copy mapbox.example.json)
 /mapbox.json
+/supabase/.temp/
+/supabase/.branches/
 
-# `build` is a symlink to a folder outside iCloud (see README, "Building on a Mac with iCloud Desktop sync")
-/build
-/tool/brand/out/
+# Local release packages and Apple signing material
+*.apk
+*.aab
+*.ipa
+*.xcarchive/
+*.p12
+*.mobileprovision

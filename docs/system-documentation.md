@@ -84,7 +84,7 @@ supabase/
   functions/                fetch-ev-news, mapbox-directions
   seed.sql                  sample reference data for the live project
   schedule_news.sql         pg_cron job for the news function
-assets/icons/ (46 SVG icons), assets/images/, assets/brand/ (bolt.svg, map_pin.svg)
+assets/                     icons, brand artwork and vehicle illustrations
 tool/brand/                 SVG sources and scripts for the app icon and launch image
 test/                       backend_test, mapbox_test, profile_test, route_test, widget_test
 ```
@@ -142,7 +142,7 @@ The Home button is larger (54 pt circle with a cyan ring, filled with the brand 
 
 ### 4.5 Design system
 
-Source: the EVyahe brand guide (`../GUIDE FOR THE UI:UX.png`). Tokens are in `lib/core/theme/app_colors.dart`.
+The EVyahe brand colors are defined in `lib/core/theme/app_colors.dart`.
 
 | Token | Value | Use |
 |---|---|---|
@@ -323,8 +323,6 @@ flutter analyze
 flutter test
 flutter run --dart-define-from-file=supabase.json --dart-define-from-file=mapbox.json
 ```
-
-On this Mac, `build/` is a symlink to `~/Library/Caches/evyahe-build` because iCloud Desktop sync breaks iOS code signing; `flutter clean` removes it and it must be recreated (`README.md`). Android builds are not set up here (Android SDK command-line tools missing).
 
 Test suite (61 tests, all passing on 5 December 2026; `flutter analyze` reports no issues):
 

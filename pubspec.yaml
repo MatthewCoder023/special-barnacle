@@ -36,6 +36,5 @@ flutter:
 
   assets:
     - assets/icons/
-    - assets/images/
     - assets/brand/
     - assets/vehicles/
