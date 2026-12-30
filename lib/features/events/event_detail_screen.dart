@@ -37,7 +37,7 @@ class EventDetailScreen extends StatelessWidget {
     final stop = state.stationById(e.stopStationId);
     final route = EventRoute.of(e, stop);
     final full = e.attendeeCount >= e.capacity;
-    final past = e.start.isBefore(state.now);
+    final past = !e.start.isAfter(state.now);
     final text = Theme.of(context).textTheme;
 
     Widget? bottom;
@@ -49,9 +49,14 @@ class EventDetailScreen extends StatelessWidget {
               child: AppButton(
                 label: 'Cancel RSVP',
                 kind: AppButtonKind.soft,
-                onTap: () {
-                  state.cancelRsvp(e);
-                  showToast(context, 'RSVP cancelled.', success: false);
+                onTap: () async {
+                  final error = await state.cancelRsvp(e);
+                  if (!context.mounted) return;
+                  showToast(
+                    context,
+                    error ?? 'RSVP cancelled.',
+                    success: false,
+                  );
                 },
               ),
             ),
@@ -258,7 +263,11 @@ class EventDetailScreen extends StatelessWidget {
       builder: (_) => _RsvpForm(
         event: e,
         initial: initial,
-        onDone: () => showToast(context, 'You are going to ${e.title}.'),
+        onDone: () {
+          if (context.mounted) {
+            showToast(context, 'You are going to ${e.title}.');
+          }
+        },
       ),
     );
   }
@@ -469,12 +478,35 @@ class _RsvpForm extends StatefulWidget {
 }
 
 class _RsvpFormState extends State<_RsvpForm> {
+  // Existing rows can contain 0–4%. Keep the usual five-point steps for new RSVPs.
+  late final _lowCharge = widget.initial < 5;
   late double _battery = widget.initial;
+  bool _saving = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await context.read<AppState>().rsvp(widget.event, _battery);
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (error != null) {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+      return;
+    }
+    Navigator.of(context).pop();
+    widget.onDone();
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = context.read<AppState>();
-    final v = state.me.vehicle;
+    final v = state.myRsvp(widget.event)?.vehicle ?? state.me.vehicle;
     final route = widget.event.type.hasRoute;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -510,10 +542,10 @@ class _RsvpFormState extends State<_RsvpForm> {
           ),
           Slider(
             value: _battery,
-            min: 5,
+            min: _lowCharge ? 0 : 5,
             max: 100,
-            divisions: 19,
-            onChanged: (x) => setState(() => _battery = x),
+            divisions: _lowCharge ? 20 : 19,
+            onChanged: _saving ? null : (x) => setState(() => _battery = x),
           ),
           if (route)
             Text(
@@ -522,14 +554,16 @@ class _RsvpFormState extends State<_RsvpForm> {
             ),
         ],
         const SizedBox(height: 16),
+        if (_error != null)
+          Semantics(
+            liveRegion: true,
+            child: NoticeBox(_error!, tone: Tone.danger),
+          ),
         AppButton(
           label: 'Confirm RSVP',
           expand: true,
-          onTap: () {
-            final ok = state.rsvp(widget.event, _battery);
-            Navigator.of(context).pop();
-            if (ok) widget.onDone();
-          },
+          busy: _saving,
+          onTap: _saving ? null : _submit,
         ),
       ],
     );

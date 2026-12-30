@@ -29,6 +29,7 @@ class ForumsScreen extends StatefulWidget {
 class _ForumsScreenState extends State<ForumsScreen> {
   final _query = TextEditingController();
   final _posts = <ForumPost>[];
+  String _search = '';
   ForumCategory? _category;
   bool _unanswered = false;
   bool _busy = false;
@@ -51,6 +52,14 @@ class _ForumsScreenState extends State<ForumsScreen> {
   }
 
   void _change({bool typing = false}) {
+    final term = _query.text.trim();
+    if (typing && term == _search) {
+      // The clear button follows the raw text. A space alone must not
+      // discard a page, change its scroll position or start another read.
+      setState(() {});
+      return;
+    }
+    _search = term;
     _timer?.cancel();
     // Invalidate the previous request immediately, even during debounce.
     _request++;
@@ -60,7 +69,7 @@ class _ForumsScreenState extends State<ForumsScreen> {
       _error = null;
       _busy = true;
     });
-    if (typing && _query.text.trim().isNotEmpty) {
+    if (typing && _search.isNotEmpty) {
       _timer = Timer(AppMotion.standard, () => _load());
     } else {
       _load();
@@ -77,7 +86,7 @@ class _ForumsScreenState extends State<ForumsScreen> {
     });
     try {
       final rows = await forums.feed(
-        search: _query.text,
+        search: _search,
         category: _category,
         unanswered: _unanswered,
         before: append ? _posts.lastOrNull : null,
@@ -156,8 +165,8 @@ class _ForumsScreenState extends State<ForumsScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final write = state.forums.canPublish;
-    final filtered =
-        _category != null || _unanswered || _query.text.trim().isNotEmpty;
+    final topicSize = MediaQuery.textScalerOf(context).scale(13);
+    final filtered = _category != null || _unanswered || _search.isNotEmpty;
     return TabPage(
       title: 'Community',
       actions: [
@@ -222,12 +231,21 @@ class _ForumsScreenState extends State<ForumsScreen> {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            AppButton(
-              label: _category?.label ?? 'All topics',
-              icon: 'chevron',
-              kind: AppButtonKind.soft,
-              small: true,
-              onTap: _topic,
+            // Reserve the same space for short and long topics. Wrap the
+            // pair on compact screens without moving the other filter.
+            SizedBox(
+              // Small button padding, icon and one line at the current scale.
+              width: 52 + 10 * topicSize,
+              height: 18 + 1.5 * topicSize,
+              child: AppButton(
+                label: _category?.label ?? 'All topics',
+                icon: 'chevron',
+                kind: AppButtonKind.soft,
+                small: true,
+                expand: true,
+                fitLabel: true,
+                onTap: _topic,
+              ),
             ),
             ChoicePill(
               label: 'Unanswered',

@@ -178,6 +178,7 @@ abstract class RemoteStore {
   Future<List<GroupChatMessage>> loadGroupChatMessages(
     String communityId, {
     int? beforeId,
+    String? imageId,
   });
 
   Future<GroupChatMessage> sendGroupChatMessage(

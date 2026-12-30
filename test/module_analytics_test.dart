@@ -180,6 +180,31 @@ void main() {
   );
 
   testWidgets(
+    'an empty connector filter is announced and All stations restores results',
+    (tester) async {
+      app.stations.removeAt(0);
+      await open(tester);
+      await tap(tester, tab('Analytics'));
+      await tap(tester, analytics('My connector'));
+      final empty = analytics('No matching connectors');
+      expect(empty, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: empty,
+          matching: find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.liveRegion == true,
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tap(tester, analytics('All stations'));
+      expect(empty, findsNothing);
+      expect(analytics('1 station · Last 24 hours'), findsOneWidget);
+    },
+    variant: platforms,
+  );
+
+  testWidgets(
     'station chart reads each condition and its updated count together',
     (tester) async {
       await open(tester, scale: 1.5, width: 350);

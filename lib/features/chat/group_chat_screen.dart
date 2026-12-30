@@ -114,6 +114,7 @@ class _ThreadState extends LiveChatState<_Thread> {
   bool _sending = false;
   bool _uploadingPhoto = false;
   int? _confirmedPhoto;
+  PhotoConfirmationPending? _pendingPhoto;
   bool _picking = false;
   Uint8List? _photo;
   int? _arrival;
@@ -173,6 +174,8 @@ class _ThreadState extends LiveChatState<_Thread> {
     _arrival = null;
     _photo = null;
     _confirmedPhoto = null;
+    _pendingPhoto = null;
+    _sendError = null;
     _loaded = _more = _newMessages = false;
   }
 
@@ -244,6 +247,7 @@ class _ThreadState extends LiveChatState<_Thread> {
       ..addAll(fresh);
     _loaded = true;
     _more = more;
+    if (!_sending) _checkHistoryForReceipt();
     _scheduleRead();
   }
 
@@ -333,29 +337,58 @@ class _ThreadState extends LiveChatState<_Thread> {
     }
   }
 
+  void _confirmSend(GroupChatMessage message) {
+    _pendingPhoto = null;
+    _sendError = null;
+    _draft.clear();
+    _confirmedPhoto = message.imageId == null ? null : message.id;
+    _photo = null;
+  }
+
+  // Realtime can deliver the original send before or after the failed read.
+  // Use already authorized history and leave the reader's scroll position alone.
+  void _checkHistoryForReceipt() {
+    final pending = _pendingPhoto;
+    if (pending == null) return;
+    for (final message in _messages) {
+      if (pending.confirms(message, app.sessionRevision)) {
+        _confirmSend(message);
+        return;
+      }
+    }
+  }
+
   Future<void> _send() async {
     if (_sending || _picking || !_loaded || !active) return;
     final text = _draft.text;
     if (text.trim().isEmpty && _photo == null) return;
     final group = widget.group;
+    final pending = _pendingPhoto;
     setState(() {
       _sending = true;
-      _uploadingPhoto = _photo != null && app.isRemote;
+      _uploadingPhoto = pending == null && _photo != null && app.isRemote;
       _sendError = null;
     });
     try {
-      final message = await chats.send(
-        group,
-        text,
-        image: _photo,
-        onPhotoUploaded: () {
-          if (mounted && !_revoked) setState(() => _uploadingPhoto = false);
-        },
-      );
+      final message = pending != null
+          ? await chats.checkPhoto(group, pending)
+          : await chats.send(
+              group,
+              text,
+              image: _photo,
+              onPhotoUploaded: () {
+                if (mounted && !_revoked) {
+                  setState(() => _uploadingPhoto = false);
+                }
+              },
+            );
       if (!mounted || _revoked || !chats.canAccess(group)) return;
-      _draft.clear();
-      _confirmedPhoto = message.imageId == null ? null : message.id;
-      _photo = null;
+      if (message == null) {
+        _pendingPhoto = null;
+        _sendError = 'Photo not found. You can send it again.';
+        return;
+      }
+      _confirmSend(message);
       // The change signal may have beaten the RPC response.
       final slot = _slot(message.id);
       if (_loaded &&
@@ -367,7 +400,14 @@ class _ThreadState extends LiveChatState<_Thread> {
       _latest();
       _scheduleRead();
     } on RemoteException catch (e) {
-      if (mounted) _sendError = e.message;
+      if (mounted && _loaded && !_revoked && chats.canAccess(group)) {
+        if (e is PhotoConfirmationPending) {
+          if (_photo == null) return;
+          _pendingPhoto = e;
+        }
+        _sendError = e.message;
+        _checkHistoryForReceipt();
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -654,9 +694,15 @@ class _ThreadState extends LiveChatState<_Thread> {
   Widget _composer(bool compact) {
     final image = _photo;
     final canSend = !_picking && !_sending;
-    final status = _uploadingPhoto ? 'Uploading photo…' : 'Sending photo…';
+    final checking = _pendingPhoto != null;
+    final status = checking
+        ? 'Checking photo…'
+        : _uploadingPhoto
+        ? 'Uploading photo…'
+        : 'Sending photo…';
     void remove() => setState(() {
       _photo = null;
+      _pendingPhoto = null;
       _sendError = null;
     });
     return Padding(
@@ -695,7 +741,7 @@ class _ThreadState extends LiveChatState<_Thread> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: AppValueTransition(
-                            value: (_sending, _uploadingPhoto),
+                            value: (_sending, status),
                             alignment: Alignment.centerLeft,
                             duration: AppMotion.fast,
                             child: Text(
@@ -749,7 +795,7 @@ class _ThreadState extends LiveChatState<_Thread> {
               Expanded(
                 child: TextField(
                   controller: _draft,
-                  readOnly: _sending,
+                  readOnly: _sending || checking,
                   minLines: 1,
                   maxLines: compact ? 1 : 3,
                   keyboardType: TextInputType.multiline,
@@ -792,7 +838,7 @@ class _ThreadState extends LiveChatState<_Thread> {
                   valueListenable: _draft,
                   builder: (_, value, _) => IconSquare(
                     icon: 'arrow',
-                    label: 'Send message',
+                    label: checking ? 'Check photo status' : 'Send message',
                     filled:
                         canSend &&
                         (image != null || value.text.trim().isNotEmpty),

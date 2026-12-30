@@ -248,22 +248,41 @@ void applyStationActivity(
   List<Station> stations,
   Map<String, List<Row>> tables,
 ) {
-  final reportsOf = _groupBy(
-    tables['status_reports'] ?? const [],
-    'station_id',
-  );
-  final checkInsOf = _groupBy(tables['check_ins'] ?? const [], 'station_id');
-  for (final st in stations) {
-    final known = {for (final r in st.reports) ?r.id};
-    st.reports.addAll([
-      for (final r in reportsOf[st.id] ?? const <Row>[])
-        if (!known.contains(r['id'])) _statusReport(r),
-    ]);
-    st.checkIns
+  // Decode the whole response before publishing either half. A single
+  // malformed timestamp must not clear a previously valid check-in list.
+  if (!stationActivityTables.every(tables.containsKey)) {
+    throw const FormatException('Incomplete station activity');
+  }
+  final reports = <String, List<StatusReport>>{};
+  final queues = <String, Map<String, CheckIn>>{};
+  try {
+    for (final row in tables['status_reports']!) {
+      final report = _statusReport(row);
+      if (report.id == null) throw const FormatException('Missing report ID');
+      (reports[row['station_id'] as String] ??= []).add(report);
+    }
+    for (final row in tables['check_ins']!) {
+      final item = _checkIn(row);
+      final queue = queues[row['station_id'] as String] ??= {};
+      final previous = queue[item.userId];
+      if (previous == null || previous.createdAt.isBefore(item.createdAt)) {
+        queue[item.userId] = item;
+      }
+    }
+  } on TypeError {
+    throw const FormatException('Incomplete station activity');
+  }
+  for (final station in stations) {
+    final incoming = reports[station.id];
+    if (incoming != null) {
+      final known = {for (final report in station.reports) ?report.id};
+      for (final report in incoming) {
+        if (known.add(report.id!)) station.reports.add(report);
+      }
+    }
+    station.checkIns
       ..clear()
-      ..addAll([
-        for (final c in checkInsOf[st.id] ?? const <Row>[]) _checkIn(c),
-      ]);
+      ..addAll(queues[station.id]?.values ?? const <CheckIn>[]);
   }
 }
 

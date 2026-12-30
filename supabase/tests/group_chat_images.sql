@@ -25,6 +25,8 @@ begin
   insert into public.community_members (community_id,user_id) values (room,sender);
 
   set local role authenticated;
+  if not row_security_active('storage.objects'::regclass)
+    then raise exception 'Storage fixture requires active row policies'; end if;
   perform set_config('storage.operation','object.upload',true);
   perform set_config('request.jwt.claim.sub', reader::text,true);
   begin
@@ -57,9 +59,13 @@ begin
     perform public.send_group_chat_image(room,photo,'Duplicate');
     raise exception 'Reused photo';
   exception when unique_violation then null; end;
-  perform set_config('storage.operation','object.delete_many',true);
-  delete from storage.objects where name=file_name;
+  -- Match the Storage API's transaction scope only for simulated deletes.
+  -- Keep the authenticated role and both object policies in effect.
+  perform set_config('storage.operation','storage.object.delete_many',true);
+  perform set_config('storage.allow_delete_query','true',true);
+  delete from storage.objects where bucket_id=bucket and name=file_name;
   if found then raise exception 'Client deleted an active image'; end if;
+  perform set_config('storage.allow_delete_query','false',true);
   perform set_config('request.jwt.claim.sub',leader::text,true);
   perform set_config('storage.operation','object.get_authenticated',true);
   if not exists(select from storage.objects where name=file_name)
@@ -93,9 +99,11 @@ begin
   perform public.remove_group_chat_message(room,msg.id);
   if exists(select from storage.objects where name=file_name)
     then raise exception 'Redacted photo still readable'; end if;
-  perform set_config('storage.operation','object.delete_many',true);
-  delete from storage.objects where name=file_name;
+  perform set_config('storage.operation','storage.object.delete_many',true);
+  perform set_config('storage.allow_delete_query','true',true);
+  delete from storage.objects where bucket_id=bucket and name=file_name;
   if not found then raise exception 'Moderator unable to clean up'; end if;
+  perform set_config('storage.allow_delete_query','false',true);
   reset role;
 end $$;
 rollback;

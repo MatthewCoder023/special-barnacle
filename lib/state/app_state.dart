@@ -16,6 +16,7 @@ import '../data/remote/row_mapping.dart';
 import '../data/seed_data.dart';
 import '../data/tesla_pilot.dart';
 import '../domain/charging_rules.dart';
+import '../domain/community_rules.dart' show VotingRules;
 import '../domain/mapbox_routes.dart';
 import '../domain/route_planner.dart';
 import '../domain/trip_plan.dart';
@@ -808,6 +809,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
       fill(summaries, snap.summaries);
       fill(reports, snap.reports);
       fill(events, snap.events);
+      _invalidateStationActivity();
       fill(stations, snap.stations);
       fill(providers, snap.providers);
       fill<AuditEntry>(
@@ -848,15 +850,38 @@ class AppState extends ChangeNotifier implements NavigationSource {
         : MapboxRouteService(store.callFunction);
   }
 
+  Future<void>? _stationRefresh;
+  Future<void>? _lastCheckInWrite;
+  int _stationRevision = 0;
+
+  // A poll started before a check-in, check-out or full snapshot is obsolete.
+  void _invalidateStationActivity() {
+    _stationRevision++;
+    _stationRefresh = null;
+  }
+
   /// Reloads check-ins and the status reports filed since the newest one
   /// already loaded, so live queues stay current without reloading
   /// everything. Failures are ignored: the next refresh tries again and the
   /// full reload still reports errors.
-  Future<void> refreshStationActivity() async {
+  Future<void> refreshStationActivity() {
     final store = remote;
-    if (store == null || sessionRole == null || loading) return;
+    if (store == null || sessionRole == null || loading) return Future.value();
+    final version = _stationRevision;
+    return _stationRefresh ??= _readStationActivity(store, version)
+        .whenComplete(() {
+          if (version == _stationRevision) _stationRefresh = null;
+        });
+  }
+
+  Future<void> _readStationActivity(RemoteStore store, int version) async {
     final revision = _sessionRevision;
     final viewer = me.id;
+    bool current() =>
+        version == _stationRevision && _sameSession(revision, viewer);
+    // A pending listing or profile save should not stall station reads.
+    if (_lastCheckInWrite != null) await _lastCheckInWrite;
+    if (!current()) return;
     DateTime? newest;
     for (final s in stations) {
       for (final r in s.reports) {
@@ -870,11 +895,13 @@ class AppState extends ChangeNotifier implements NavigationSource {
         now.subtract(statusReportWindow);
     try {
       final rows = await store.loadStationActivity(reportsSince: since);
-      if (!_sameSession(revision, viewer)) return;
+      if (!current()) return;
       applyStationActivity(stations, rows);
       notifyListeners();
     } on RemoteException {
       // Keep showing the last known queue.
+    } on FormatException {
+      // A partial or unreadable batch must not replace the last good queue.
     }
   }
 
@@ -970,6 +997,8 @@ class AppState extends ChangeNotifier implements NavigationSource {
   void _clearSession({String? error}) {
     _sessionRevision++;
     _refreshing = null;
+    _invalidateStationActivity();
+    _lastCheckInWrite = null;
     _loadingUserId = null;
     loading = false;
     syncError = error;
@@ -1451,40 +1480,65 @@ class AppState extends ChangeNotifier implements NavigationSource {
     notifyListeners();
   }
 
-  // Serialize account edits with existing writes. A profile may have been
-  // replaced by a concurrent refresh, so apply to the current record only.
-  Future<String?> _saveProfileFields(
-    Map<String, dynamic> fields,
-    void Function(AppUser) apply,
-  ) {
+  // Keep the same write order as _push, but publish these edits only after
+  // confirmation. A refresh may replace the object while a write is pending.
+  final _pendingSaves = <(int, String, String)>{};
+
+  Future<String?> _saveConfirmed({
+    required Future<void> Function(RemoteStore store) write,
+    required void Function() apply,
+    (String, String)? action,
+    bool Function()? available,
+  }) {
     const expired = 'Your account changed. Reopen this screen.';
+    const changed = 'This item changed. Refresh and try again.';
     if (sessionRole == null) return Future.value(expired);
+    if (available != null && !available()) return Future.value(changed);
     final store = remote;
     if (store == null) {
-      apply(me);
+      apply();
       notifyListeners();
       return Future.value();
     }
     final revision = _sessionRevision;
     final viewer = me.id;
+    final key = action == null ? null : (revision, action.$1, action.$2);
+    if (key != null && !_pendingSaves.add(key)) {
+      return Future.value('Already saving this change.');
+    }
     final result = _writes.then<String?>((_) async {
-      if (!_sameSession(revision, viewer)) return expired;
       try {
-        await store.update('profiles', fields, {'id': viewer});
+        if (!_sameSession(revision, viewer)) return expired;
+        if (available != null && !available()) return changed;
+        await write(store);
+        if (!_sameSession(revision, viewer)) return expired;
+        if (_refreshing != null) await _refreshing;
+        if (!_sameSession(revision, viewer)) return expired;
+        if (available != null && !available()) return changed;
+        apply();
+        return null;
       } on RemoteException catch (e) {
         return e.message;
       } catch (_) {
         return 'Could not save your change. Try again.';
+      } finally {
+        if (key != null) _pendingSaves.remove(key);
+        if (_sameSession(revision, viewer)) notifyListeners();
       }
-      if (!_sameSession(revision, viewer)) return expired;
-      if (_refreshing != null) await _refreshing;
-      if (!_sameSession(revision, viewer)) return expired;
-      apply(me);
-      notifyListeners();
-      return null;
     });
     _writes = result.then<void>((_) {});
     return result;
+  }
+
+  Future<String?> _saveProfileFields(
+    Map<String, dynamic> fields,
+    void Function(AppUser) apply,
+  ) {
+    final viewer = me.id;
+    return _saveConfirmed(
+      write: (store) => store.update('profiles', fields, {'id': viewer}),
+      apply: () => apply(me),
+    );
   }
 
   /// Returns a validation or write error, or null after confirmation.
@@ -1874,27 +1928,42 @@ class AppState extends ChangeNotifier implements NavigationSource {
   }
 
   Future<bool> castVote(Proposal p, List<int> choice) async {
-    final c = communityById(p.communityId);
-    if (c == null || !canParticipateIn(c) || !isOpen(p)) return false;
-    final revision = _sessionRevision;
     final voter = me.id;
-    p.votes[me.id] = choice;
-    final row = {
-      'proposal_id': p.id,
-      'user_id': me.id,
-      'choice': choice,
-      'updated_at': now.toUtc().toIso8601String(),
-    };
-    var recorded = remote == null;
-    _push((r) async {
-      await r.upsert('votes', row);
-      recorded = true;
-    });
-    final write = _writes;
-    notifyListeners();
-    if (remote != null) await write;
-    return recorded && revision == _sessionRevision &&
-        currentUser?.id == voter && canParticipate;
+    final ballot = List<int>.unmodifiable(choice);
+    Proposal? current() =>
+        proposals.where((item) => item.id == p.id).firstOrNull;
+    bool available() {
+      final poll = current();
+      final group = communityById(p.communityId);
+      return group != null &&
+          canParticipateIn(group) &&
+          poll != null &&
+          poll.communityId == group.id &&
+          poll.ranked == p.ranked &&
+          listEquals(poll.options, p.options);
+    }
+
+    if (!available() ||
+        !isOpen(current()!) ||
+        !VotingRules.isValidBallot(p, ballot) ||
+        (p.ranked && ballot.length != p.options.length)) {
+      return false;
+    }
+    final error = await _saveConfirmed(
+      action: ('votes', p.id),
+      available: available,
+      write: (store) async {
+        if (!isOpen(current()!)) throw RemoteException('Voting has closed.');
+        await store.upsert('votes', {
+          'proposal_id': p.id,
+          'user_id': voter,
+          'choice': ballot,
+          'updated_at': now.toUtc().toIso8601String(),
+        });
+      },
+      apply: () => current()!.votes[voter] = ballot,
+    );
+    return error == null;
   }
 
   void closeProposal(Proposal p, String outcome) {
@@ -2201,39 +2270,75 @@ class AppState extends ChangeNotifier implements NavigationSource {
     notifyListeners();
   }
 
-  /// RSVPs with the vehicle on the profile and a starting battery level.
-  /// Returns false when the event is full.
-  bool rsvp(CommunityEvent e, double startBatteryPct) {
-    if (!canParticipate) return false;
-    final existing = myRsvp(e);
-    if (existing != null) {
-      existing.startBatteryPct = startBatteryPct;
-    } else {
-      if (e.attendeeCount >= e.capacity) return false;
-      e.rsvps.add(
-        Rsvp(
-          userId: me.id,
-          vehicle: me.vehicle,
-          startBatteryPct: startBatteryPct,
-        ),
-      );
+  // An event can fill up or be cancelled while the RSVP sheet is open.
+  CommunityEvent? _activeEvent(String id) {
+    final event = events.where((item) => item.id == id).firstOrNull;
+    if (event == null ||
+        !canParticipate ||
+        !canSee(event) ||
+        event.cancelled ||
+        !event.start.isAfter(now)) {
+      return null;
     }
-    final row = {
-      'event_id': e.id,
-      'user_id': me.id,
-      'vehicle_id': (existing?.vehicle ?? me.vehicle)?.id,
-      'start_battery_pct': startBatteryPct,
-    };
-    _push((r) => r.upsert('rsvps', row));
-    notifyListeners();
-    return true;
+    return event;
   }
 
-  void cancelRsvp(CommunityEvent e) {
-    e.rsvps.removeWhere((r) => r.userId == me.id);
-    final row = {'event_id': e.id, 'user_id': me.id};
-    _push((r) => r.delete('rsvps', row));
-    notifyListeners();
+  Future<String?> rsvp(CommunityEvent e, double startBatteryPct) {
+    if (!startBatteryPct.isFinite ||
+        startBatteryPct < 0 ||
+        startBatteryPct > 100) {
+      return Future.value('Choose a battery level between 0 and 100%.');
+    }
+    final event = _activeEvent(e.id);
+    if (event == null) {
+      return Future.value('This event is no longer available.');
+    }
+    final existing = myRsvp(event);
+    if (existing == null && event.attendeeCount >= event.capacity) {
+      return Future.value('This event is full.');
+    }
+    final viewer = me.id;
+    final vehicle = existing?.vehicle ?? me.vehicle;
+    return _saveConfirmed(
+      action: ('rsvps', e.id),
+      available: () => _activeEvent(e.id) != null,
+      write: (store) => store.upsert('rsvps', {
+        'event_id': e.id,
+        'user_id': viewer,
+        'vehicle_id': vehicle?.id,
+        'start_battery_pct': startBatteryPct,
+      }),
+      apply: () {
+        final latest = _activeEvent(e.id)!;
+        final saved = myRsvp(latest);
+        final updated = Rsvp(
+          userId: viewer,
+          vehicle: vehicle,
+          startBatteryPct: startBatteryPct,
+        );
+        if (saved == null) {
+          latest.rsvps.add(updated);
+        } else {
+          latest.rsvps[latest.rsvps.indexOf(saved)] = updated;
+        }
+      },
+    );
+  }
+
+  Future<String?> cancelRsvp(CommunityEvent e) {
+    final event = _activeEvent(e.id);
+    if (event == null || myRsvp(event) == null) {
+      return Future.value('This RSVP is no longer available.');
+    }
+    final viewer = me.id;
+    return _saveConfirmed(
+      action: ('rsvps', e.id),
+      available: () => _activeEvent(e.id) != null,
+      write: (store) =>
+          store.delete('rsvps', {'event_id': e.id, 'user_id': viewer}),
+      apply: () =>
+          _activeEvent(e.id)!.rsvps.removeWhere((r) => r.userId == viewer),
+    );
   }
 
   void setEventStop(CommunityEvent e, String? stationId) {
@@ -2325,6 +2430,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   void checkIn(Station s, {required bool charging}) {
     if (!canParticipate) return;
+    _invalidateStationActivity();
     s.checkIns.removeWhere((c) => c.userId == me.id);
     s.checkIns.add(CheckIn(userId: me.id, charging: charging, createdAt: now));
     final row = {
@@ -2334,13 +2440,16 @@ class AppState extends ChangeNotifier implements NavigationSource {
       'created_at': now.toUtc().toIso8601String(),
     };
     _push((r) => r.upsert('check_ins', row));
+    _lastCheckInWrite = _writes;
     notifyListeners();
   }
 
   void checkOut(Station s) {
+    _invalidateStationActivity();
     s.checkIns.removeWhere((c) => c.userId == me.id);
     final row = {'station_id': s.id, 'user_id': me.id};
     _push((r) => r.delete('check_ins', row));
+    _lastCheckInWrite = _writes;
     notifyListeners();
   }
 
@@ -2368,7 +2477,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
   }
 
   /// Saves a provider's own listing. New listings wait for admin approval.
-  void saveListing({
+  Future<String?> saveListing({
     ServiceProvider? existing,
     required String name,
     required ProviderCategory category,
@@ -2379,42 +2488,57 @@ class AppState extends ChangeNotifier implements NavigationSource {
     required String city,
     required String contact,
   }) {
-    if (!isProvider) return;
-    if (existing != null) {
-      existing
-        ..name = name
-        ..category = category
-        ..description = description
-        ..brands = brands
-        ..services = services
-        ..address = address
-        ..city = city
-        ..contact = contact;
-      _push(
-        (r) => r.update('providers', Rows.providerDetails(existing), {
-          'id': existing.id,
-        }),
-      );
-    } else {
-      final listing = ServiceProvider(
-        id: _newId(),
-        ownerId: me.id,
-        name: name,
-        category: category,
-        description: description,
-        brands: brands,
-        services: services,
-        address: address,
-        city: city,
-        lat: location.lat,
-        lng: location.lng,
-        contact: contact,
-        status: ApprovalStatus.pending,
-      );
-      providers.add(listing);
-      _push((r) => r.insert('providers', Rows.provider(listing)));
+    if (name.trim().isEmpty ||
+        address.trim().isEmpty ||
+        !services.any((s) => s.trim().isNotEmpty)) {
+      return Future.value('Enter a business name, service and address.');
     }
-    notifyListeners();
+    final viewer = me.id;
+    final draft = ServiceProvider(
+      id: existing?.id ?? _newId(),
+      ownerId: viewer,
+      name: name.trim(),
+      category: category,
+      description: description.trim(),
+      brands: List.unmodifiable(brands),
+      services: List.unmodifiable(services),
+      address: address.trim(),
+      city: city.trim(),
+      lat: existing?.lat ?? location.lat,
+      lng: existing?.lng ?? location.lng,
+      contact: contact.trim(),
+      status: ApprovalStatus.pending,
+    );
+    return _saveConfirmed(
+      action: ('providers', existing?.id ?? 'new'),
+      available: () =>
+          isProvider &&
+          (existing == null ||
+              (existing.ownerId == viewer &&
+                  providerById(existing.id)?.ownerId == viewer)),
+      write: (store) => existing == null
+          ? store.insert('providers', Rows.provider(draft))
+          : store.update('providers', Rows.providerDetails(draft), {
+              'id': draft.id,
+              'owner_id': viewer,
+            }),
+      apply: () {
+        final current = providerById(draft.id);
+        if (current == null) {
+          providers.add(draft);
+        } else {
+          current
+            ..name = draft.name
+            ..category = draft.category
+            ..description = draft.description
+            ..brands = draft.brands
+            ..services = draft.services
+            ..address = draft.address
+            ..city = draft.city
+            ..contact = draft.contact;
+        }
+      },
+    );
   }
 
   // ───────────────────── M5 Admin & Community Insights ─────────────────────

@@ -1,5 +1,25 @@
 part of 'app_state.dart';
 
+/// The send and its follow-up read both lost their responses. The next
+/// action checks this upload without creating another message.
+class PhotoConfirmationPending extends RemoteException {
+  PhotoConfirmationPending._(this._id, this._access)
+    : super('Photo status unknown. Tap the arrow to check.');
+
+  final String _id;
+  final (int, String, String, DateTime) _access;
+
+  bool confirms(GroupChatMessage message, int sessionRevision) {
+    final (session, group, viewer, joined) = _access;
+    return session == sessionRevision &&
+        message.communityId == group &&
+        message.senderId == viewer &&
+        !message.createdAt.isBefore(joined) &&
+        message.imageId == _id &&
+        !message.isRemoved;
+  }
+}
+
 /// Private conversations are keyed by the existing community or Tribe id.
 /// Only sample mode keeps messages in memory. A remote page belongs to the
 /// caller that requested it and never enters the shared app snapshot.
@@ -241,25 +261,76 @@ class GroupChats {
   ) async {
     final path = '${group.id}/$viewer/$id.png';
     final revision = _state._sessionRevision;
-    final joined = group.joinedAt[viewer];
+    final joined = group.joinedAt[viewer]!;
     await store.uploadChatImage(path, image);
+    bool current() =>
+        revision == _state._sessionRevision &&
+        viewer == store.userId &&
+        canAccess(group) &&
+        joined == group.joinedAt[viewer];
+    if (!current()) {
+      if (store.userId == viewer) await _discard(store, path);
+      throw RemoteException('Chat access changed.');
+    }
+    onPhotoUploaded?.call();
     try {
-      if (revision != _state._sessionRevision ||
-          viewer != store.userId ||
-          !canAccess(group) ||
-          joined != group.joinedAt[viewer]) {
-        throw RemoteException('Chat access changed.');
-      }
-      // Upload completion is separate from the server accepting the message.
-      onPhotoUploaded?.call();
       return await store.sendChatImage(group.id, id, body);
     } on RemoteException {
-      // A lost acknowledgement might still have committed. Storage rejects
-      // cleanup of any file still attached to a visible message.
-      if (store.userId == viewer) await _discard(store, path);
+      if (current()) {
+        final pending = PhotoConfirmationPending._(id, (
+          revision,
+          group.id,
+          viewer,
+          joined,
+        ));
+        final saved = await checkPhoto(group, pending);
+        if (saved != null) return saved;
+      } else if (store.userId == viewer) {
+        await _discard(store, path);
+      }
       rethrow;
     }
   }
+
+  /// A read after a lost response is safe to repeat. Never infer success
+  /// from an uploaded file, a caption match or another member's message.
+  Future<GroupChatMessage?> checkPhoto(
+    Community group,
+    PhotoConfirmationPending pending,
+  ) => _withAccess(group, (store, viewer) async {
+    final joined = group.joinedAt[viewer];
+    if (store == null ||
+        store.userId != viewer ||
+        joined == null ||
+        pending._access !=
+            (_state._sessionRevision, group.id, viewer, joined)) {
+      throw RemoteException('Chat access changed.');
+    }
+    final imageId = pending._id;
+    final List<GroupChatMessage> rows;
+    final bool authorized;
+    try {
+      rows = await store.loadGroupChatMessages(group.id, imageId: imageId);
+      // Row-level security also returns an empty result for a former member.
+      // Only offer a resend after confirming the same admission is still valid.
+      authorized = rows.isNotEmpty || await verifyAccess(group);
+    } on RemoteException {
+      throw pending;
+    }
+    if (!authorized) throw RemoteException('Chat access changed.');
+    if (rows.isEmpty) {
+      // Storage also protects objects attached to a visible message.
+      if (store.userId == viewer) {
+        await _discard(store, '${group.id}/$viewer/$imageId.png');
+      }
+      return null;
+    }
+    if (rows.length != 1 ||
+        !pending.confirms(rows.single, _state.sessionRevision)) {
+      throw RemoteException('Photo unavailable.');
+    }
+    return rows.single;
+  });
 
   Future<void> _discard(RemoteStore store, String path) async {
     try {

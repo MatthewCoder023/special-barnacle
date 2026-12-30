@@ -10,7 +10,11 @@ void main() {
     TargetPlatform.iOS,
   });
 
-  Future<void> open(WidgetTester tester, {bool hybrid = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool hybrid = false,
+    bool? reduced = true,
+  }) async {
     final app = AppState();
     addTearDown(app.dispose);
     app.signIn(app.userById('u1')!);
@@ -27,7 +31,7 @@ void main() {
         child: MaterialApp(
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
-              disableAnimations: true,
+              disableAnimations: reduced,
               textScaler: const TextScaler.linear(1.4),
             ),
             child: child!,
@@ -38,6 +42,44 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'enabling reduced motion settles a cost bar immediately without replay',
+    (tester) async {
+      final dispatcher = tester.platformDispatcher;
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      await open(tester, reduced: null);
+      final bar = find.byType(AnimatedFractionallySizedBox).first;
+      double? width() => tester
+          .widget<FractionallySizedBox>(
+            find.descendant(
+              of: bar,
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .widthFactor;
+      final start = width();
+      await tester.enterText(find.byType(TextField).first, '1');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final target = tester
+          .widget<AnimatedFractionallySizedBox>(bar)
+          .widthFactor;
+      expect(width(), isNot(start));
+      expect(width(), isNot(target));
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await tester.pump();
+      expect(width(), target);
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      await tester.pump();
+      expect(width(), target);
+      await tester.pumpAndSettle();
+      expect(width(), target);
+    },
+    variant: mobile,
+  );
 
   testWidgets(
     'an invalid rate suspends ranking and never substitutes a sample',

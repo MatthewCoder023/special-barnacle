@@ -355,9 +355,18 @@ class FakeStore implements RemoteStore {
   }
 
   @override
-  Future<List<GroupChatMessage>> loadGroupChatMessages(String communityId, {int? beforeId}) async {
+  Future<List<GroupChatMessage>> loadGroupChatMessages(
+    String communityId, {
+    int? beforeId,
+    String? imageId,
+  }) async {
     chatReads.add((communityId, beforeId));
     if (chatDelay != null) await chatDelay!.future;
+    if (imageId != null) {
+      return messages
+          .where((m) => m.imageId == imageId && m.communityId == communityId)
+          .toList();
+    }
     return messages;
   }
 

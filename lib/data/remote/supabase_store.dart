@@ -561,15 +561,18 @@ class SupabaseStore implements RemoteStore {
   Future<List<GroupChatMessage>> loadGroupChatMessages(
     String communityId, {
     int? beforeId,
+    String? imageId,
   }) => _guard(() async {
     var query = _client
         .from('group_chat_messages')
         .select()
         .eq('community_id', communityId);
     if (beforeId != null) query = query.lt('id', beforeId);
+    // Match the unique upload, even after it leaves the newest history page.
+    if (imageId != null) query = query.eq('image_id', imageId);
     final page = await query
         .order('id', ascending: false)
-        .limit(GroupChatMessage.pageSize);
+        .limit(imageId == null ? GroupChatMessage.pageSize : 1);
     return page.map(groupChatMessageFromRow).toList();
   });
 
@@ -705,6 +708,8 @@ class SupabaseStore implements RemoteStore {
     PostgrestFilterBuilder<dynamic> query,
   ) async {
     if (table == 'profiles' ||
+        table == 'providers' ||
+        table == 'rsvps' ||
         table == 'community_members' ||
         table == 'join_requests' ||
         table == 'communities') {
@@ -715,12 +720,41 @@ class SupabaseStore implements RemoteStore {
             'Could not confirm the profile update. Refresh and try again.',
           );
         }
+        if (table == 'providers' || table == 'rsvps') {
+          throw RemoteException('This item changed. Refresh and try again.');
+        }
         throw RemoteException('Group access changed. Refresh and try again.');
       }
     } else {
       await query;
     }
   }
+
+  // Only fixed messages intended for users can pass through from database
+  // functions. Never display arbitrary constraint text, values or diagnostics.
+  static const _publicMessages = {
+    'Action unavailable. Refresh this petition.',
+    'Choose a report reason.',
+    'Choose a valid minimum turnout.',
+    'Complete all petition fields.',
+    'Contribution unavailable.',
+    'Discuss the petition before opening the vote.',
+    'Enter a comment.',
+    'Enter an outcome of up to 1000 characters.',
+    'Image unavailable.',
+    'Message unavailable.',
+    'Only approved petitions can be published.',
+    'Only drafts can be edited.',
+    'Rating unavailable.',
+    'Reassign tribe leadership before leaving the community.',
+    'Report already handled or unavailable.',
+    'Report already handled.',
+    'Report unavailable.',
+    'Search is too long.',
+    'This event is full.',
+    'This petition changed. Refresh and try again.',
+    'This petition has closed.',
+  };
 
   /// Turns Supabase errors into [RemoteException]s with a plain message.
   Future<T> _guard<T>(Future<T> Function() action) async {
@@ -729,12 +763,14 @@ class SupabaseStore implements RemoteStore {
     } on AuthException catch (e) {
       throw RemoteException(e.message);
     } on PostgrestException catch (e) {
-      // 42501 is PostgreSQL's "insufficient privilege": a policy said no.
-      throw RemoteException(
-        e.code == '42501'
-            ? 'You do not have permission to do that.'
-            : e.message,
-      );
+      throw RemoteException(switch (e.code) {
+        '42501' => 'You do not have permission to do that.',
+        _ when _publicMessages.contains(e.message) => e.message,
+        '23505' => 'This record already exists. Refresh and try again.',
+        '23503' || 'P0002' => 'This item changed. Refresh and try again.',
+        '23502' || '23514' || '22023' => 'Check your entries and try again.',
+        _ => 'Could not complete this request. Refresh and try again.',
+      });
     } on FunctionException catch (e) {
       // Edge Functions reply with {"error": "..."} when they refuse.
       final details = e.details;

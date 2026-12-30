@@ -152,10 +152,7 @@ class ProviderHomeScreen extends StatelessWidget {
           ),
         const SectionHeader('Recent feedback'),
         if (reviews.isEmpty)
-          const EmptyState(
-            icon: 'chat',
-            title: 'No feedback yet',
-          ),
+          const EmptyState(icon: 'chat', title: 'No feedback yet'),
         for (final r in reviews.take(5))
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -196,7 +193,9 @@ class ProviderHomeScreen extends StatelessWidget {
       title: listing == null ? 'New listing' : 'Edit listing',
       builder: (_) => _ListingForm(
         listing: listing,
-        onDone: (message) => showToast(context, message),
+        onDone: (message) {
+          if (context.mounted) showToast(context, message);
+        },
       ),
     );
   }
@@ -251,96 +250,121 @@ class _ListingFormState extends State<_ListingForm> {
       .where((s) => s.isNotEmpty)
       .toList();
 
+  bool _saving = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final brands = _split(_brands);
+    final error = await context.read<AppState>().saveListing(
+      existing: widget.listing,
+      name: _name.text,
+      category: _category,
+      description: _description.text,
+      brands: brands.isEmpty ? ['All brands'] : brands,
+      services: _split(_services),
+      address: _address.text,
+      city: _city.text,
+      contact: _contact.text,
+    );
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (error != null) {
+      setState(() {
+        _error = error;
+        _saving = false;
+      });
+      return;
+    }
+    Navigator.of(context).pop();
+    widget.onDone(
+      widget.listing == null
+          ? 'Listing submitted for verification.'
+          : 'Listing saved.',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ready =
         _name.text.trim().isNotEmpty &&
         _address.text.trim().isNotEmpty &&
         _split(_services).isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AppField(
-          controller: _name,
-          label: 'Business name',
-          onChanged: (_) => setState(() {}),
-        ),
-        const FieldLabel('Category'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final c in ProviderCategory.values)
-              ChoicePill(
-                label: c.label,
-                selected: c == _category,
-                onTap: () => setState(() => _category = c),
-              ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        AppField(controller: _description, label: 'Description', maxLines: 3),
-        AppField(
-          controller: _services,
-          label: 'Services or products',
-          hint: 'Separate with commas',
-          onChanged: (_) => setState(() {}),
-        ),
-        AppField(
-          controller: _brands,
-          label: 'Vehicle brands served',
-          hint: 'Separate with commas',
-        ),
-        AppField(
-          controller: _address,
-          label: 'Address',
-          onChanged: (_) => setState(() {}),
-        ),
-        AppField(controller: _city, label: 'City'),
-        AppField(
-          controller: _contact,
-          label: 'Contact number',
-          keyboardType: TextInputType.phone,
-        ),
-        AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.fast),
-          child: widget.listing == null
-              ? const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: NoticeBox(
-                    'New listings are checked by the platform administrator before they appear in the directory.',
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        AppButton(
-          label: widget.listing == null ? 'Submit listing' : 'Save changes',
-          expand: true,
-          onTap: !ready
-              ? null
-              : () {
-                  context.read<AppState>().saveListing(
-                    existing: widget.listing,
-                    name: _name.text.trim(),
-                    category: _category,
-                    description: _description.text.trim(),
-                    brands: _split(_brands).isEmpty
-                        ? ['All brands']
-                        : _split(_brands),
-                    services: _split(_services),
-                    address: _address.text.trim(),
-                    city: _city.text.trim(),
-                    contact: _contact.text.trim(),
-                  );
-                  Navigator.of(context).pop();
-                  widget.onDone(
-                    widget.listing == null
-                        ? 'Listing submitted for verification.'
-                        : 'Listing saved.',
-                  );
-                },
-        ),
-      ],
+    return AbsorbPointer(
+      absorbing: _saving,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppField(
+            controller: _name,
+            label: 'Business name',
+            onChanged: (_) => setState(() {}),
+          ),
+          const FieldLabel('Category'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final c in ProviderCategory.values)
+                ChoicePill(
+                  label: c.label,
+                  selected: c == _category,
+                  onTap: () => setState(() => _category = c),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          AppField(controller: _description, label: 'Description', maxLines: 3),
+          AppField(
+            controller: _services,
+            label: 'Services or products',
+            hint: 'Separate with commas',
+            onChanged: (_) => setState(() {}),
+          ),
+          AppField(
+            controller: _brands,
+            label: 'Vehicle brands served',
+            hint: 'Separate with commas',
+          ),
+          AppField(
+            controller: _address,
+            label: 'Address',
+            onChanged: (_) => setState(() {}),
+          ),
+          AppField(controller: _city, label: 'City'),
+          AppField(
+            controller: _contact,
+            label: 'Contact number',
+            keyboardType: TextInputType.phone,
+          ),
+          AnimatedSwitcher(
+            duration: AppMotion.of(context, AppMotion.fast),
+            child: widget.listing == null
+                ? const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: NoticeBox(
+                      'New listings are checked by the platform administrator before they appear in the directory.',
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (_error != null)
+            Semantics(
+              liveRegion: true,
+              child: NoticeBox(_error!, tone: Tone.danger),
+            ),
+          AppButton(
+            label: widget.listing == null ? 'Submit listing' : 'Save changes',
+            expand: true,
+            busy: _saving,
+            onTap: !ready || _saving ? null : _submit,
+          ),
+        ],
+      ),
     );
   }
 }

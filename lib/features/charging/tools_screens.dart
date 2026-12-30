@@ -843,6 +843,11 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                           color: AppColors.cyanSoft,
                           alignment: Alignment.centerLeft,
                           child: AnimatedFractionallySizedBox(
+                            // Stop any in-flight tween immediately when a drag
+                            // starts or the system requests reduced motion.
+                            key: ValueKey(
+                              _dragging || AppMotion.reduced(context),
+                            ),
                             duration: _dragging
                                 ? Duration.zero
                                 : AppMotion.of(context, AppMotion.fast),

@@ -322,14 +322,10 @@ class _VehicleScreenState extends State<VehicleScreen> {
                 const AppIcon('car', size: 24),
                 const SizedBox(width: 14),
                 Expanded(
-                  child: AnimatedSwitcher(
-                    duration: AppMotion.of(context, AppMotion.standard),
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [...previous, ?current],
-                    ),
+                  child: AppValueTransition(
+                    value: (v?.name, _saving),
+                    alignment: Alignment.centerLeft,
                     child: Column(
-                      key: ValueKey((v?.name, _saving)),
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(

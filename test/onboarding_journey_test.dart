@@ -194,6 +194,30 @@ void main() {
   );
 
   testWidgets(
+    'My EV announces only the current vehicle state during a successful save',
+    (tester) async {
+      final store = _Accounts()..isSignedIn = true;
+      final state = await _launch(tester, store);
+      await _tap(tester, find.text('My EV'));
+      await _tap(tester, find.text('Add your vehicle'));
+      final gate = store.writeDelay = Completer<void>();
+      await _tap(tester, find.text('BYD Atto 3'));
+      final saving = find.bySemanticsLabel(RegExp('Saving vehicle'));
+      expect(saving, findsOneWidget);
+      expect(state.me.vehicle, isNull);
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(state.me.vehicle?.name, 'BYD Atto 3');
+      expect(saving, findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp('Tap to change')), findsOneWidget);
+      expect(find.text('Vehicle added.'), findsOneWidget);
+    },
+    variant: mobile,
+  );
+
+  testWidgets(
     'My EV does not show an unconfirmed vehicle or lose the previous account state',
     (tester) async {
       final store = _Accounts()..isSignedIn = true;

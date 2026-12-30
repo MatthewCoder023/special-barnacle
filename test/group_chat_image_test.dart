@@ -6,14 +6,56 @@ import 'package:evyahe/core/widgets/basics.dart';
 import 'package:evyahe/data/group_chat.dart';
 import 'package:evyahe/data/remote/remote_store.dart';
 import 'package:evyahe/data/remote/row_mapping.dart';
+import 'package:evyahe/data/remote/supabase_store.dart';
 import 'package:evyahe/features/chat/chat_photo.dart';
 import 'package:evyahe/features/chat/group_chat_screen.dart';
 import 'package:evyahe/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show Supabase, GotrueAsyncStorage, FlutterAuthClientOptions;
 
 import 'backend_test.dart' show FakeStore;
+
+// The request test has no account session or platform storage.
+class _UnusedAuthStorage extends Fake implements GotrueAsyncStorage {}
+
+class _PhotoStore extends FakeStore {
+  bool loseReceipt = false;
+  bool offline = false;
+  int checks = 0;
+
+  @override
+  Future<GroupChatMessage> sendChatImage(
+    String communityId,
+    String imageId,
+    String caption,
+  ) async {
+    final message = await super.sendChatImage(communityId, imageId, caption);
+    if (loseReceipt) throw RemoteException('Lost response');
+    return message;
+  }
+
+  @override
+  Future<List<GroupChatMessage>> loadGroupChatMessages(
+    String communityId, {
+    int? beforeId,
+    String? imageId,
+  }) {
+    if (imageId != null) {
+      checks++;
+      if (offline) throw RemoteException('Offline');
+    }
+    return super.loadGroupChatMessages(
+      communityId,
+      beforeId: beforeId,
+      imageId: imageId,
+    );
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -91,11 +133,55 @@ void main() {
     },
   );
 
+  test(
+    'Supabase photo lookup is scoped, read-only and independent of paging',
+    () async {
+      final requests = <http.Request>[];
+      final client = await Supabase.initialize(
+        url: 'https://chat.invalid',
+        publishableKey: 'test',
+        authOptions: FlutterAuthClientOptions(
+          pkceAsyncStorage: _UnusedAuthStorage(),
+          persistSession: false,
+          detectSessionInUri: false,
+        ),
+        accessToken: () async => null,
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      final store = await SupabaseStore.connect();
+      await store.loadGroupChatMessages('club', imageId: 'upload');
+      await store.loadGroupChatMessages('club', beforeId: 75);
+      expect(requests, hasLength(2));
+      for (final request in requests) {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/rest/v1/group_chat_messages');
+        expect(request.url.queryParameters['community_id'], 'eq.club');
+      }
+      final check = requests.first.url.queryParameters;
+      expect(check['image_id'], 'eq.upload');
+      expect(check['limit'], '1');
+      expect(check, isNot(contains('id')));
+      final history = requests.last.url.queryParameters;
+      expect(history, isNot(contains('image_id')));
+      expect(history['id'], 'lt.75');
+      expect(history['limit'], GroupChatMessage.pageSize.toString());
+    },
+  );
+
   group('remote photo', () {
     late AppState state;
-    late FakeStore store;
+    late _PhotoStore store;
     setUp(() async {
-      store = FakeStore()..isSignedIn = true;
+      store = _PhotoStore()..isSignedIn = true;
       state = AppState.remote(store);
       await state.restoreSession();
       addTearDown(state.dispose);
@@ -177,6 +263,7 @@ void main() {
         send.complete();
         await tester.pumpAndSettle();
         expect(store.messages, hasLength(1));
+        expect(store.checks, 0);
         expect(find.bySemanticsLabel('Photo sent'), findsOneWidget);
         expect(find.byType(ChatPhoto), findsOneWidget);
         expect(button('Send message'), findsOneWidget);
@@ -185,6 +272,184 @@ void main() {
         TargetPlatform.iOS,
         TargetPlatform.android,
       }),
+    );
+
+    testWidgets(
+      'a lost receipt confirms the original photo even after realtime refresh',
+      (tester) async {
+        await open(tester);
+        store.loseReceipt = true;
+        await tap(tester, 'Attach photo');
+        await tap(tester, 'Send message');
+        expect(store.checks, 1);
+        expect(store.photos.keys.single, store.messages.single.imagePath);
+        expect(find.bySemanticsLabel('Photo sent'), findsOneWidget);
+        store.chatChanges.add(GroupChatChange.message);
+        await tester.pumpAndSettle();
+        expect(find.byType(ChatPhoto), findsOneWidget);
+        expect(button('Remove photo'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'offline checks never send a duplicate and can recover later',
+      (tester) async {
+        await open(tester, reduced: true);
+        store
+          ..loseReceipt = true
+          ..offline = true;
+        await tester.enterText(find.byType(TextField), 'Charging here');
+        await tap(tester, 'Attach photo');
+        await tap(tester, 'Send message');
+        expect(find.bySemanticsLabel('Photo sent'), findsNothing);
+        expect(button('Send message'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).readOnly,
+          isTrue,
+        );
+        await tap(tester, 'Check photo status');
+        expect(store.checks, 2);
+        expect(store.messages.single.body, 'Charging here');
+        expect(store.photos, hasLength(1));
+        store.offline = false;
+        final gate = store.chatDelay = Completer<void>();
+        await tester.tap(button('Check photo status'));
+        await tester.pumpAndSettle();
+        expect(find.text('Checking photo…'), findsOneWidget);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(store.checks, 3);
+        expect(find.bySemanticsLabel('Photo sent'), findsOneWidget);
+        expect(button('Send message'), findsOneWidget);
+        expect(store.messages, hasLength(1));
+        expect(store.photos.keys.single, store.messages.single.imagePath);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+
+    testWidgets(
+      'live history confirms only the pending upload and restores the composer',
+      (tester) async {
+        await open(tester);
+        store
+          ..loseReceipt = true
+          ..offline = true;
+        await tester.enterText(find.byType(TextField), 'Station');
+        await tap(tester, 'Attach photo');
+        await tap(tester, 'Send message');
+        final sent = store.messages.removeAt(0);
+        store.messages.add(
+          GroupChatMessage(
+            id: sent.id + 1,
+            senderId: sent.senderId,
+            communityId: sent.communityId,
+            createdAt: sent.createdAt,
+            body: sent.body,
+            imageId: 'another-upload',
+          ),
+        );
+        store.chatChanges.add(GroupChatChange.message);
+        await tester.pumpAndSettle();
+        expect(button('Check photo status'), findsOneWidget);
+        expect(find.bySemanticsLabel('Photo sent'), findsNothing);
+        store.messages.add(sent);
+        store.chatChanges.add(GroupChatChange.connected);
+        await tester.pumpAndSettle();
+        expect(button('Send message'), findsOneWidget);
+        expect(button('Remove photo'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          isEmpty,
+        );
+        expect(find.bySemanticsLabel('Photo sent'), findsOneWidget);
+        expect(store.checks, 1);
+        expect(store.photos.keys.single, sent.imagePath);
+      },
+    );
+
+    testWidgets(
+      'a revoked membership cannot turn a hidden photo into a resend prompt',
+      (tester) async {
+        await open(tester);
+        store
+          ..loseReceipt = true
+          ..offline = true;
+        await tap(tester, 'Attach photo');
+        await tap(tester, 'Send message');
+        // A read after server-side revocation returns no visible rows.
+        store.messages.clear();
+        store
+          ..chatJoinedAt = null
+          ..offline = false;
+        await tap(tester, 'Check photo status');
+        expect(store.photos, hasLength(1));
+        expect(button('Send message'), findsNothing);
+        expect(find.text('Chat access changed.'), findsOneWidget);
+        expect(find.bySemanticsLabel('Photo sent'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a confirmed missing upload is cleaned up before manual resend',
+      (tester) async {
+        await open(tester);
+        store
+          ..rejectTable = 'group_chat_messages'
+          ..offline = true;
+        await tester.enterText(find.byType(TextField), 'My station');
+        await tap(tester, 'Attach photo');
+        await tap(tester, 'Send message');
+        expect(store.photos, hasLength(1));
+        store
+          ..rejectTable = null
+          ..offline = false;
+        await tap(tester, 'Check photo status');
+        expect(store.photos, isEmpty);
+        expect(store.messages, isEmpty);
+        expect(find.text('My station'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).readOnly,
+          isFalse,
+        );
+        await tap(tester, 'Send message');
+        expect(store.messages.single.body, 'My station');
+        expect(store.photos.keys.single, store.messages.single.imagePath);
+      },
+    );
+
+    test(
+      'late or repeated confirmations cannot cross a membership change',
+      () async {
+        final group = state.myGroups.single;
+        store
+          ..loseReceipt = true
+          ..offline = true;
+        late PhotoConfirmationPending pending;
+        try {
+          await state.groupChats.send(group, 'Photo', image: png);
+          fail('Missing receipt must not be reported as sent');
+        } on PhotoConfirmationPending catch (error) {
+          pending = error;
+        }
+        store.offline = false;
+        final gate = store.chatDelay = Completer<void>();
+        final response = state.groupChats.checkPhoto(group, pending);
+        group.joinedAt[state.me.id] = group.joinedAt[state.me.id]!.add(
+          const Duration(hours: 1),
+        );
+        gate.complete();
+        await expectLater(response, throwsA(isA<RemoteException>()));
+        await expectLater(
+          state.groupChats.checkPhoto(group, pending),
+          throwsA(isA<RemoteException>()),
+        );
+        expect(store.checks, 2);
+        expect(store.photos.keys.single, store.messages.single.imagePath);
+      },
     );
 
     testWidgets('retry retrieves a missing photo without resending it', (

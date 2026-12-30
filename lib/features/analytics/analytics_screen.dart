@@ -144,14 +144,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           const SizedBox(height: 10),
         ],
         if (stats.total == 0)
-          EmptyState(
-            icon: 'charging',
-            title: filter == null
-                ? 'No stations listed'
-                : 'No matching connectors',
-            message: filter == null
-                ? null
-                : 'Select All stations to see the full list.',
+          Semantics(
+            liveRegion: widget.active,
+            child: EmptyState(
+              icon: 'charging',
+              title: filter == null
+                  ? 'No stations listed'
+                  : 'No matching connectors',
+              message: filter == null
+                  ? null
+                  : 'Select All stations to see the full list.',
+            ),
           )
         else ...[
           AppCard(

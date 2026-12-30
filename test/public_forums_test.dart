@@ -271,6 +271,55 @@ void main() {
     },
   );
 
+  testWidgets('whitespace edits keep forum results without another read', (
+    tester,
+  ) async {
+    final post = await question();
+    final store = await useRemote();
+    store.forumResults['ev'] = Future.value([post]);
+    await open(tester, reduced: false);
+    await tester.enterText(find.byType(TextField), 'ev');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final count = store.forumSearches.length;
+    expect(find.text(post.title), findsOneWidget);
+    await tester.enterText(find.byType(TextField), ' ev ');
+    await tester.pump();
+    expect(find.text(post.title), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.forumSearches, hasLength(count));
+    await tester.enterText(find.byType(TextField), ' ');
+    await tester.pumpAndSettle();
+    expect(store.forumSearches.last.search, isEmpty);
+    expect(find.text(post.title), findsNothing);
+  });
+
+  for (final (width, scale) in [(390.0, 1.0), (320.0, 1.6)]) {
+    testWidgets(
+      'long topics keep the forum controls in place at width $width',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 760);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await open(tester, scale: scale, reduced: false);
+        final topic = find.widgetWithText(AppButton, 'All topics');
+        final original = tester.getRect(topic);
+        final unanswered = tester.getRect(find.text('Unanswered'));
+        await tester.tap(topic);
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('Government policy').last);
+        expect(
+          tester.getRect(find.widgetWithText(AppButton, 'Government policy')),
+          original,
+        );
+        expect(tester.getRect(find.text('Unanswered')), unanswered);
+        await tap(tester, find.text('Unanswered'));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('clearing a combined filter makes one unfiltered request', (
     tester,
   ) async {

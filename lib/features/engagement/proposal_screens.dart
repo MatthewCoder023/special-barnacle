@@ -92,6 +92,7 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
               busy: _saving,
               onTap: complete && changed && !_saving
                   ? () async {
+                      if (_saving) return;
                       setState(() => _saving = true);
                       final confirmed = await state.castVote(p, choice);
                       if (!context.mounted) return;
@@ -103,6 +104,12 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
                       });
                       if (confirmed) {
                         showToast(context, 'Your vote is recorded.');
+                      } else {
+                        showToast(
+                          context,
+                          'Vote not confirmed. Refresh and try again.',
+                          success: false,
+                        );
                       }
                     }
                   : null,
