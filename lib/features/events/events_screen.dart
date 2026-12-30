@@ -10,11 +10,11 @@ import '../../state/app_state.dart';
 import '../shared/shared_widgets.dart';
 import 'event_detail_screen.dart';
 
-/// M3 inside the Community module: a month calendar and the list of events
-/// the user is allowed to see. It is a panel, not a screen, so the Community
-/// tab can show it next to groups and discovery.
+/// The Community calendar and its event list share a single viewport.
 class EventsPanel extends StatefulWidget {
-  const EventsPanel({super.key});
+  const EventsPanel({super.key, required this.tabs, required this.actions});
+  final Widget tabs;
+  final List<Widget> actions;
 
   @override
   State<EventsPanel> createState() => _EventsPanelState();
@@ -51,9 +51,16 @@ class _EventsPanelState extends State<EventsPanel> {
         ? visible
         : visible.where((e) => _sameDay(e.start, day)).toList();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return TabPage(
+      title: 'Community',
+      actions: widget.actions,
+      rows: rowsAfterEntrance(
+        list,
+        (e) => EventCard(key: ValueKey(e.id), event: e),
+      ),
       children: [
+        widget.tabs,
+        const SizedBox(height: 14),
         EventCalendar(
           month: _month,
           selected: _day,
@@ -97,7 +104,7 @@ class _EventsPanelState extends State<EventsPanel> {
                       : 'No upcoming events',
                   message: 'Check public events and events in your groups.',
                 ),
-              for (final (i, e) in list.indexed)
+              for (final (i, e) in list.take(AppMotion.entranceRows).indexed)
                 FadeIn.list(
                   key: ValueKey(e.id),
                   index: i,
@@ -237,8 +244,12 @@ class EventCalendar extends StatelessWidget {
                         return Semantics(
                           button: true,
                           selected: isSelected,
-                          label:
-                              '${fmtDate(date)}${hasEvent ? ', has events' : ''}',
+                          label: [
+                            MaterialLocalizations.of(context)
+                                .formatFullDate(date),
+                            if (isToday) 'Today',
+                            if (hasEvent) 'Has events',
+                          ].join(', '),
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () => onDaySelected(date),
@@ -265,14 +276,17 @@ class EventCalendar extends StatelessWidget {
                                     alignment: Alignment.center,
                                     children: [
                                       ExcludeSemantics(
-                                        child: Text(
-                                          '$dayNumber',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: hasEvent || isSelected
-                                                ? FontWeight.w700
-                                                : FontWeight.w400,
-                                            color: AppColors.ink,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            '$dayNumber',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: hasEvent || isSelected
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w400,
+                                              color: AppColors.ink,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -327,15 +341,18 @@ class _Arrow extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       label: label,
-      child: Container(
-        width: 34,
-        height: 34,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: AppColors.cyanSoft,
-          borderRadius: BorderRadius.circular(11),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Container(
+          width: 34,
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.cyanSoft,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: AppIcon(icon, size: 16),
         ),
-        child: AppIcon(icon, size: 16),
       ),
     );
   }
@@ -360,7 +377,10 @@ class EventCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              width: 54,
+              width: (2.6 * MediaQuery.textScalerOf(context).scale(21)).clamp(
+                54,
+                90,
+              ),
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
                 color: AppColors.cyanSoft,

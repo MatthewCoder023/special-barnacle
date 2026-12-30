@@ -517,7 +517,7 @@ class _RsvpFormState extends State<_RsvpForm> {
           ),
           if (route)
             Text(
-              'Officers use this to check whether every vehicle can reach the charging stop and the destination.',
+              'Group leaders use this to check whether every vehicle can reach the charging stop and the destination.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
         ],

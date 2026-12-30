@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
+import '../forum.dart';
+import '../group_chat.dart';
 import '../models.dart';
+import '../petition.dart';
 
 /// Everything the app loads from the backend in one pass.
 class RemoteSnapshot {
@@ -101,6 +104,103 @@ abstract class RemoteStore {
 
   /// Loads every record the signed-in user is allowed to see.
   Future<RemoteSnapshot> load();
+
+  /// Private group pages are fetched on demand, outside the shared snapshot.
+  Future<PetitionPage> loadPetitions(
+    String communityId, {
+    int? target,
+    int? beforeId,
+  });
+  Future<int> changePetition(
+    String communityId,
+    PetitionAction action, {
+    int? target,
+    int? expected,
+    required Map<String, dynamic> details,
+  });
+
+  Future<List<PublicPetition>> publicPetitions({
+    int? target,
+    int? beforeId,
+    String search = '',
+  });
+  Future<int> changePublicPetition(
+    PublicPetitionAction action,
+    int target, {
+    String? communityId,
+    int? expected,
+    String? outcome,
+  });
+
+  /// Forum requests are scoped to the open page, with one look-ahead row.
+  Future<List<ForumPost>> loadForumPosts(
+    ForumFilter filter, {
+    ForumPost? before,
+  });
+  Future<ForumThread?> loadForumThread(String id, {Reply? before});
+  Future<ForumPost> publishForumPost({
+    required String title,
+    required String body,
+    required ForumCategory category,
+    required bool isQuestion,
+  });
+  Future<ForumReply> publishForumReply(String postId, String body);
+  Future<ForumFeedback> rateForum(
+    ForumContribution item,
+    ForumRating rating,
+    bool selected,
+  );
+  Future<bool> reportForum(ForumContribution item, String reason);
+  Future<String?> forumReportBody(ContentReport report);
+  Future<void> reviewForumReport(String reportId, {required bool remove});
+
+  /// Private conversations are fetched only on demand. The backend derives
+  /// the sender and reader from the authenticated session.
+  Future<List<GroupChatSummary>> loadGroupChatInbox();
+
+  Future<List<GroupChatAlert>> loadGroupChatAlerts();
+  Future<bool> groupChatMuted(String communityId);
+  Future<bool> reportGroupChatMessage(
+    String communityId,
+    int messageId,
+    String reason,
+  );
+  Future<List<GroupChatReport>> loadGroupChatReports(
+    String communityId, {
+    int? beforeId,
+  });
+  Future<void> dismissGroupChatReport(String communityId, int reportId);
+
+  Stream<GroupChatChange> watchGroupChats({String? communityId});
+
+  Future<DateTime?> groupChatJoinedAt(String communityId);
+
+  Future<List<GroupChatMessage>> loadGroupChatMessages(
+    String communityId, {
+    int? beforeId,
+  });
+
+  Future<GroupChatMessage> sendGroupChatMessage(
+    String communityId,
+    String body,
+  );
+
+  Future<void> uploadChatImage(String path, Uint8List bytes);
+  Future<Uint8List> downloadChatImage(String path);
+  Future<void> discardChatImage(String path);
+  Future<GroupChatMessage> sendChatImage(
+    String communityId,
+    String imageId,
+    String caption,
+  );
+
+  Future<void> updateGroupChatPreferences(
+    String communityId, {
+    int? readThrough,
+    bool? muted,
+  });
+
+  Future<void> removeGroupChatMessage(String communityId, int messageId);
 
   /// Loads only the rows of `stationActivityTables`, keyed by table name, to
   /// refresh live queues cheaply: status reports filed at or after

@@ -1,5 +1,9 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:evyahe/data/forum.dart';
+import 'package:evyahe/data/petition.dart';
+import 'package:evyahe/data/group_chat.dart';
 import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/remote/remote_store.dart';
 import 'package:evyahe/data/remote/row_mapping.dart';
@@ -35,6 +39,7 @@ Map<String, List<Row>> _tables() => {
       'communities': [
         {
           'id': _community, 'parent_id': null, 'name': 'Metro EV Owners Circle', 'type': 'region',
+          'chat_enabled': true,
           'description': 'd', 'rules': 'r', 'join_policy': 'open', 'requires_verification': false,
           'criteria_model': null, 'criteria_region': 'Metro Manila', 'members_can_propose': true,
           'status': 'approved', 'created_by': _leader, 'created_at': _stamp,
@@ -87,6 +92,7 @@ Map<String, List<Row>> _tables() => {
 /// In-memory stand-in for Supabase that records every write.
 class FakeStore implements RemoteStore {
   final writes = <(String op, String table, Map<String, dynamic> data)>[];
+  Map<String, Object>? lastUpdateMatch;
   bool isSignedIn = false;
 
   /// Who signs in; the member by default.
@@ -98,6 +104,7 @@ class FakeStore implements RemoteStore {
 
   /// Table whose writes fail, to exercise the error path.
   String? rejectTable;
+  Completer<void>? writeDelay;
   int loads = 0;
 
   @override
@@ -176,6 +183,206 @@ class FakeStore implements RemoteStore {
   int activityLoads = 0;
   DateTime? lastReportsSince;
 
+  final inbox = <GroupChatSummary>[];
+  Future<PetitionPage>? petitionResult;
+  @override
+  Future<PetitionPage> loadPetitions(String communityId, {int? target, int? beforeId}) =>
+      petitionResult ?? Future.error(RemoteException('No test page.'));
+
+  @override
+  Future<int> changePetition(String communityId, PetitionAction action, {
+    int? target, int? expected, required Map<String, dynamic> details,
+  }) async {
+    await _record(action.name, 'petitions', {
+      'cid': communityId, 'target': target, 'expected': expected, 'details': details,
+    });
+    return target ?? 1;
+  }
+
+  final publicPages = <String, Future<List<PublicPetition>>>{};
+  @override
+  Future<List<PublicPetition>> publicPetitions({int? target, int? beforeId, String search = ''}) async =>
+      await publicPages[target?.toString() ?? search] ?? [];
+
+  @override
+  Future<int> changePublicPetition(PublicPetitionAction action, int target, {
+    String? communityId, int? expected, String? outcome,
+  }) async {
+    await _record(action.name, 'public_petitions', {
+      'target': target, 'cid': communityId, 'expected': expected, 'outcome': outcome,
+    });
+    return target;
+  }
+
+  final forumSearches = <ForumFilter>[];
+  final forumResults = <String, Future<List<ForumPost>>>{};
+  ForumThread? forumThread;
+
+  @override
+  Future<List<ForumPost>> loadForumPosts(ForumFilter filter, {ForumPost? before}) async {
+    forumSearches.add(filter);
+    return await forumResults[filter.search] ?? [];
+  }
+
+  @override
+  Future<ForumThread?> loadForumThread(String id, {Reply? before}) async => forumThread;
+
+  @override
+  Future<ForumPost> publishForumPost({
+    required String title, required String body, required ForumCategory category,
+    required bool isQuestion,
+  }) async {
+    final author = userId!;
+    await _record('insert', 'forum_posts', {
+      'title': title, 'body': body, 'category': category.name, 'is_question': isQuestion,
+    });
+    return ForumPost(id: 'server', authorId: author, title: title, body: body,
+      category: category, isQuestion: isQuestion, createdAt: DateTime.now());
+  }
+
+  @override
+  Future<ForumReply> publishForumReply(String postId, String body) async {
+    final author = userId!;
+    await _record('insert', 'forum_replies', {'post_id': postId, 'body': body});
+    return ForumReply(id: 'reply', authorId: author, body: body, createdAt: DateTime.now());
+  }
+  ForumFeedback feedback = const ForumFeedback();
+  String? reportedBody;
+
+  @override
+  Future<ForumFeedback> rateForum(ForumContribution item, ForumRating rating, bool selected) async {
+    await _record('rate', 'forum_ratings', {
+      'kind': item.kind, 'target': item.id, 'signal': rating.name, 'selected': selected,
+    });
+    return feedback;
+  }
+
+  @override
+  Future<bool> reportForum(ForumContribution item, String reason) async {
+    await _record('report', 'content_reports', {'kind': item.kind, 'target': item.id, 'complaint': reason});
+    return true;
+  }
+
+  @override
+  Future<String?> forumReportBody(ContentReport report) async => reportedBody;
+
+  @override
+  Future<void> reviewForumReport(String reportId, {required bool remove}) async {
+    await _record('review', 'content_reports', {'rid': reportId, 'remove_content': remove});
+    for (final row in extra['content_reports'] ?? const <Row>[]) {
+      if (row['id'] == reportId) row['status'] = remove ? 'removed' : 'dismissed';
+    }
+  }
+  final chatAlerts = <GroupChatAlert>[];
+  final chatReports = <GroupChatReport>[];
+
+  @override
+  Future<List<GroupChatAlert>> loadGroupChatAlerts() async {
+    if (chatDelay != null) await chatDelay!.future;
+    return chatAlerts;
+  }
+
+  @override
+  Future<bool> groupChatMuted(String communityId) async =>
+      inbox.where((i) => i.communityId == communityId).firstOrNull?.muted ?? false;
+
+  @override
+  Future<bool> reportGroupChatMessage(String communityId, int messageId, String reason) async {
+    await _record('report', 'message_reports', {
+      'community_id': communityId, 'id': messageId, 'reason': reason,
+    });
+    return true;
+  }
+
+  @override
+  Future<List<GroupChatReport>> loadGroupChatReports(String communityId, {int? beforeId}) async {
+    if (chatDelay != null) await chatDelay!.future;
+    return chatReports.where((r) => beforeId == null || r.id < beforeId).toList();
+  }
+
+  @override
+  Future<void> dismissGroupChatReport(String communityId, int reportId) =>
+      _record('dismiss', 'message_reports', {'community_id': communityId, 'id': reportId});
+  final messages = <GroupChatMessage>[];
+  final photos = <String, Uint8List>{};
+
+  @override
+  Future<void> uploadChatImage(String path, Uint8List bytes) async {
+    await _record('upload', 'chat-images', {'path': path});
+    photos[path] = bytes;
+  }
+
+  @override
+  Future<void> discardChatImage(String path) async {
+    photos.remove(path);
+  }
+
+  @override
+  Future<Uint8List> downloadChatImage(String path) async {
+    if (chatDelay != null) await chatDelay!.future;
+    return photos[path] ?? (throw RemoteException('Photo unavailable.'));
+  }
+
+  @override
+  Future<GroupChatMessage> sendChatImage(String communityId, String imageId, String caption) async {
+    await _record('send', 'group_chat_messages', {'image_id': imageId});
+    final message = GroupChatMessage(
+      id: messages.length + 1, communityId: communityId, senderId: user,
+      imageId: imageId, body: caption.isEmpty ? 'Photo' : caption,
+      createdAt: DateTime.parse(_stamp).add(Duration(seconds: messages.length + 1)),
+    );
+    messages.insert(0, message);
+    return message;
+  }
+  final chatReads = <(String, int?)>[];
+  Completer<void>? chatDelay;
+  int inboxLoads = 0;
+
+  final chatChanges = StreamController<GroupChatChange>.broadcast();
+  DateTime? chatJoinedAt = DateTime.parse(_stamp).toLocal();
+
+  @override
+  Stream<GroupChatChange> watchGroupChats({String? communityId}) => chatChanges.stream;
+
+  @override
+  Future<DateTime?> groupChatJoinedAt(String communityId) async => chatJoinedAt;
+
+  @override
+  Future<List<GroupChatSummary>> loadGroupChatInbox() async {
+    inboxLoads++;
+    if (chatDelay != null) await chatDelay!.future;
+    return inbox;
+  }
+
+  @override
+  Future<List<GroupChatMessage>> loadGroupChatMessages(String communityId, {int? beforeId}) async {
+    chatReads.add((communityId, beforeId));
+    if (chatDelay != null) await chatDelay!.future;
+    return messages;
+  }
+
+  @override
+  Future<GroupChatMessage> sendGroupChatMessage(String communityId, String body) async {
+    final sender = user;
+    await _record('send', 'group_chat_messages', {'community_id': communityId, 'body': body});
+    final message = GroupChatMessage(
+      id: messages.length + 1, communityId: communityId, senderId: sender,
+      body: body, createdAt: DateTime.parse(_stamp).add(Duration(seconds: messages.length + 1)),
+    );
+    messages.insert(0, message);
+    return message;
+  }
+
+  @override
+  Future<void> updateGroupChatPreferences(String communityId, {int? readThrough, bool? muted}) =>
+      _record('preferences', 'group_chat_preferences', {
+        'community_id': communityId, 'read_through': ?readThrough, 'mute': ?muted,
+      });
+
+  @override
+  Future<void> removeGroupChatMessage(String communityId, int messageId) =>
+      _record('remove', 'group_chat_messages', {'community_id': communityId, 'id': messageId});
+
   @override
   Future<Map<String, dynamic>> callFunction(String name, Map<String, dynamic> body) async {
     calls.add((name, body));
@@ -185,6 +392,7 @@ class FakeStore implements RemoteStore {
   }
 
   Future<void> _record(String op, String table, Map<String, dynamic> data) async {
+    if (writeDelay != null) await writeDelay!.future;
     if (table == rejectTable) throw RemoteException('You do not have permission to do that.');
     writes.add((op, table, data));
   }
@@ -196,8 +404,10 @@ class FakeStore implements RemoteStore {
   Future<void> upsert(String table, Map<String, dynamic> row) => _record('upsert', table, row);
 
   @override
-  Future<void> update(String table, Map<String, dynamic> values, Map<String, Object> match) =>
-      _record('update', table, {...values, ...match});
+  Future<void> update(String table, Map<String, dynamic> values, Map<String, Object> match) {
+    lastUpdateMatch = match;
+    return _record('update', table, {...match, ...values});
+  }
 
   @override
   Future<void> delete(String table, Map<String, Object> match) => _record('delete', table, match);
@@ -365,7 +575,9 @@ void main() {
     test('role rules still apply before anything is sent', () async {
       // Approval-based group: the request is filed, not a membership.
       final closed = state.communityById(_closedGroup)!;
-      expect(state.join(closed), isFalse);
+      expect(await state.join(closed), isTrue);
+      expect(state.hasRequested(closed), isTrue);
+      expect(state.isMemberOf(closed), isFalse);
       // Members cannot announce.
       state.postAnnouncement(state.communityById(_community)!, 't', 'b', pinned: false);
       await _settle();
@@ -420,12 +632,105 @@ void main() {
       expect(state.notifications, isEmpty);
     });
 
-    test('approving admits the member before removing the request', () async {
+    test('approval uses one server transaction and ignores repeat taps', () async {
       final closed = state.communityById(_closedGroup)!;
-      state.decideRequest(closed, _me, approve: true);
-      await _settle();
+      final approval = state.decideRequest(closed, _me, approve: true);
+      expect(closed.members, isNot(contains(_me)));
+      expect(state.membershipPending(closed, _me), isTrue);
+      expect(await state.decideRequest(closed, _me, approve: false), isFalse);
+      expect(await approval, isTrue);
+      expect(closed.members[_me], GroupRole.member);
+      expect(closed.joinRequests, isEmpty);
       expect([for (final w in store.writes) '${w.$1} ${w.$2}'],
-          ['insert community_members', 'delete join_requests']);
+          ['insert community_members']);
+    });
+
+    test('a failed admission retains the request and never grants access', () async {
+      final closed = state.communityById(_closedGroup)!;
+      store.rejectTable = 'community_members';
+      expect(await state.decideRequest(closed, _me, approve: true), isFalse);
+      await _settle();
+      expect(store.writes, isEmpty);
+      expect(state.syncError, isNotNull);
+      expect(closed.members, isNot(contains(_me)));
+      expect(closed.joinRequests, [_me]);
+      final loaded = state.communityById(_closedGroup)!;
+      expect(loaded.joinRequests, [_me]);
+      expect(state.membershipPending(loaded, _me), isFalse);
+      expect(state.canManage(closed), isFalse);
+      expect(state.canManage(loaded), isTrue);
+    });
+
+    test('a rejected tribe never grants its creator local leader access', () async {
+      final parent = state.communityById(_community)!;
+      final previous = state.communities.length;
+      store.rejectTable = 'communities';
+      final create = state.createCommunity(
+        parent: parent,
+        name: 'New tribe',
+        type: CommunityType.interest,
+        description: 'Trips',
+        rules: 'Be kind',
+        joinPolicy: JoinPolicy.open,
+        requiresVerification: false,
+      );
+      expect(state.communities, hasLength(previous));
+      expect(await create, isNull);
+      expect(state.tribesOf(parent), isEmpty);
+      expect(state.syncError, isNotNull);
+    });
+
+    test('Co-Leader changes require the reviewed role and server confirmation', () async {
+      final group = state.communityById(_community)!;
+      final delay = store.writeDelay = Completer<void>();
+      final promotion = state.setRole(group, _me, GroupRole.officer);
+      await _settle();
+      expect(group.members[_me], GroupRole.member);
+      expect(state.membershipPending(group, _me), isTrue);
+      expect(await state.removeMember(group, _me), isFalse);
+      expect(store.lastUpdateMatch, {
+        'community_id': _community, 'user_id': _me, 'role': 'member',
+      });
+      delay.complete();
+      expect(await promotion, isTrue);
+      expect(group.members[_me], GroupRole.officer);
+      expect(store.writes.single.$3['role'], 'officer');
+      expect(await state.setRole(group, _me, GroupRole.member), isTrue);
+      expect(store.lastUpdateMatch!['role'], 'officer');
+      expect(store.writes.last.$3['role'], 'member');
+      expect(group.members[_me], GroupRole.member);
+      expect(await state.removeMember(group, _me), isTrue);
+      expect(store.writes.last.$3['role'], 'member');
+      expect(store.writes.last.$1, 'delete');
+    });
+
+    test('a failed promotion leaves the member and roster intact', () async {
+      final group = state.communityById(_community)!;
+      store.rejectTable = 'community_members';
+      expect(await state.setRole(group, _me, GroupRole.officer), isFalse);
+      await _settle();
+      expect(state.syncError, isNotNull);
+      expect(group.members[_me], GroupRole.member);
+      expect(state.communityById(_community)!.members[_me], GroupRole.member);
+      expect(store.writes, isEmpty);
+    });
+
+    test('sign-out invalidates pending and queued group changes', () async {
+      final closed = state.communityById(_closedGroup)!;
+      final open = state.communityById(_community)!;
+      final delay = store.writeDelay = Completer<void>();
+      final approval = state.decideRequest(closed, _me, approve: true);
+      final promotion = state.setRole(open, _me, GroupRole.officer);
+      await _settle();
+      expect(open.members[_me], GroupRole.member);
+      state.signOut();
+      delay.complete();
+      expect(await approval, isFalse);
+      expect(await promotion, isFalse);
+      expect(store.writes, hasLength(1));
+      expect(closed.members, isNot(contains(_me)));
+      expect(open.members[_me], GroupRole.member);
+      expect(state.syncError, isNull);
     });
 
     test('an event announcement is linked to its event', () async {
@@ -441,7 +746,7 @@ void main() {
       );
       await _settle();
       final announcement = store.writes.firstWhere((w) => w.$2 == 'announcements');
-      expect(announcement.$3['event_id'], e.id);
+      expect(announcement.$3['event_id'], e!.id);
     });
   });
 

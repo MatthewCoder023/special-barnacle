@@ -13,6 +13,7 @@ import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
 import 'data/battery_readings.dart';
 import 'data/remote/supabase_store.dart';
+import 'features/auth/getting_started_screen.dart';
 import 'features/auth/onboarding_screen.dart';
 import 'features/shell/app_shell.dart';
 import 'state/app_state.dart';
@@ -43,7 +44,48 @@ Future<void> main() async {
     state = AppState(batteries: batteries);
   }
 
-  runApp(ChangeNotifierProvider.value(value: state, child: const EvyaheApp()));
+  runApp(
+    ChangeNotifierProvider.value(
+      value: state,
+      child: const SessionScope(child: EvyaheApp()),
+    ),
+  );
+}
+
+/// A session owns the entire Navigator, including pushed screens, sheets and
+/// overlays. Replacing only its home page would leave private drafts mounted.
+/// Keep the native navigation bridge alive across these changes.
+class SessionScope extends StatefulWidget {
+  const SessionScope({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<SessionScope> createState() => _SessionScopeState();
+}
+
+class _SessionScopeState extends State<SessionScope> {
+  CarPlayNavigation? _carPlay;
+
+  @override
+  void initState() {
+    super.initState();
+    if (MapboxConfig.isConfigured &&
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      _carPlay = CarPlayNavigation(context.read<AppState>())..attach();
+    }
+  }
+
+  @override
+  void dispose() {
+    _carPlay?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final revision = context.select<AppState, int>((s) => s.sessionRevision);
+    return KeyedSubtree(key: ValueKey(revision), child: widget.child);
+  }
 }
 
 class EvyaheApp extends StatelessWidget {
@@ -70,17 +112,6 @@ class AppRoot extends StatefulWidget {
 }
 
 class _AppRootState extends State<AppRoot> with SingleTickerProviderStateMixin {
-  CarPlayNavigation? _carPlay;
-
-  @override
-  void initState() {
-    super.initState();
-    if (MapboxConfig.isConfigured &&
-        defaultTargetPlatform == TargetPlatform.iOS) {
-      _carPlay = CarPlayNavigation(context.read<AppState>())..attach();
-    }
-  }
-
   // Share a single entrance across session restoration and onboarding.
   // No screen waits for the wordmark to finish.
   late final _intro = AnimationController(
@@ -101,7 +132,6 @@ class _AppRootState extends State<AppRoot> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
-    _carPlay?.dispose();
     _intro.dispose();
     super.dispose();
   }
@@ -109,15 +139,20 @@ class _AppRootState extends State<AppRoot> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final user = context.select<AppState, String?>((s) => s.currentUser?.id);
+    final gettingStarted = context.select<AppState, bool>(
+      (s) => s.currentUser?.showGettingStarted ?? false,
+    );
     // A saved session is being restored: wait instead of flashing the
     // welcome screen.
     final restoring = context.select<AppState, bool>(
       (s) => s.loading && s.currentUser == null,
     );
     return AppValueTransition(
-      value: (user, restoring),
+      value: (user, restoring, gettingStarted),
       duration: AppMotion.slow,
-      child: user != null
+      child: gettingStarted
+          ? const GettingStartedScreen(firstRun: true)
+          : user != null
           ? const AppShell()
           : restoring
           ? _Loading(logoReveal: _reveal)

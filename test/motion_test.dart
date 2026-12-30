@@ -27,6 +27,103 @@ void main() {
     TargetPlatform.iOS,
   });
 
+  testWidgets(
+    'disabled glass controls stay dimmed without a filter under opacity',
+    (tester) async {
+      var taps = 0;
+      Widget button(bool enabled) => _app(
+        IconSquare(
+          icon: 'arrow',
+          label: 'Send message',
+          onTap: enabled ? () => taps++ : null,
+        ),
+      );
+      final icon = find.byType(IconSquare);
+      final blur = find.descendant(of: icon, matching: find.byType(BackdropFilter));
+      final fade = find.descendant(of: icon, matching: find.byType(AnimatedOpacity));
+      for (final enabled in [false, true, false]) {
+        await tester.pumpWidget(button(enabled));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(icon), const Size.square(44));
+        expect(blur, enabled ? findsOneWidget : findsNothing);
+        expect(tester.widget<AnimatedOpacity>(fade).opacity, enabled ? 1 : 0.5);
+        final before = taps;
+        await tester.tap(icon);
+        await tester.pumpAndSettle();
+        expect(taps, before + (enabled ? 1 : 0));
+      }
+    },
+    variant: mobile,
+  );
+
+  testWidgets(
+    'reducing motion mid-transition settles section tabs and analytics bars',
+    (tester) async {
+      Widget panel(int index, {bool reduced = false}) => _app(
+        Column(
+          children: [
+            SegmentedTabs(
+              labels: const ['One', 'Two'],
+              index: index,
+              onChanged: (_) {},
+            ),
+            PillRow(
+              labels: const ['One', 'Two'],
+              index: index,
+              onChanged: (_) {},
+            ),
+            BarList(items: [('Working', index * 2), ('Unknown', 2)]),
+          ],
+        ),
+        reduced: reduced,
+      );
+      final marker = find
+          .descendant(
+            of: find.byType(AnimatedAlign),
+            matching: find.byType(FractionallySizedBox),
+          )
+          .first;
+      final fill = find
+          .descendant(
+            of: find.byType(BarList),
+            matching: find.byType(FractionallySizedBox),
+          )
+          .first;
+      final line = find
+          .descendant(
+            of: find.byType(PillRow),
+            matching: find.byType(AnimatedContainer),
+          )
+          .last;
+      await tester.pumpWidget(panel(0));
+      final start = tester.getCenter(marker).dx;
+      await tester.pumpWidget(panel(1));
+      await tester.pump(AppMotion.standard ~/ 2);
+      expect(tester.getCenter(marker).dx, greaterThan(start));
+      expect(tester.getSize(line).width, inExclusiveRange(0, 22));
+      expect(
+        tester.widget<FractionallySizedBox>(fill).widthFactor,
+        inExclusiveRange(0, 1),
+      );
+      await tester.pumpWidget(panel(1, reduced: true));
+      final end = tester.getCenter(marker).dx;
+      expect(
+        end,
+        closeTo(
+          tester.view.physicalSize.width / tester.view.devicePixelRatio - start,
+          .01,
+        ),
+      );
+      expect(tester.getSize(line).width, 22);
+      expect(tester.widget<FractionallySizedBox>(fill).widthFactor, 1);
+      await tester.pumpWidget(panel(0, reduced: true));
+      expect(tester.getCenter(marker).dx, start);
+      expect(tester.getSize(line).width, 0);
+      expect(tester.widget<FractionallySizedBox>(fill).widthFactor, 0);
+    },
+    variant: mobile,
+  );
+
   testWidgets('press resets on cancellation and disabling mid-gesture', (
     tester,
   ) async {

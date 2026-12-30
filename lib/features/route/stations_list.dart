@@ -81,7 +81,7 @@ class _StationsListState extends State<StationsList> {
                       FadeIn.list(
                         key: ValueKey(s.id),
                         index: i,
-                        child: _StationCard(
+                        child: StationCard(
                           station: s,
                           option: vehicle == null
                               ? null
@@ -118,7 +118,7 @@ class _StationsListState extends State<StationsList> {
                         icon: 'alert',
                       ),
                       const SizedBox(height: 12),
-                      _StationCard(
+                      StationCard(
                         station: rec.fallback!.station,
                         option: rec.fallback,
                         compatible: true,
@@ -128,7 +128,7 @@ class _StationsListState extends State<StationsList> {
                       FadeIn.list(
                         key: ValueKey(o.station.id),
                         index: i,
-                        child: _StationCard(
+                        child: StationCard(
                           station: o.station,
                           option: o,
                           compatible: true,
@@ -148,8 +148,9 @@ class _StationsListState extends State<StationsList> {
   }
 }
 
-class _StationCard extends StatelessWidget {
-  const _StationCard({
+class StationCard extends StatelessWidget {
+  const StationCard({
+    super.key,
     required this.station,
     required this.option,
     required this.compatible,

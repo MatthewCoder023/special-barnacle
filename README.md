@@ -31,20 +31,30 @@ mkdir -p ~/Library/Caches/evyahe-build && rm -rf build && ln -s ~/Library/Caches
 
 Moving the whole project to a folder outside iCloud (for example `~/Developer/evyahe`) removes the problem for good and needs no symlink.
 
+## Getting started
+
+Swipe through the three interactive examples or tap **Skip** to register. **Sign in** opens the existing account form. Demo actions never join groups, RSVP or change a saved battery reading.
+
+New accounts get an optional guide after their first successful sign-in, including accounts that confirm email first. **Edit profile** and **My EV** open the real account settings where available. **Skip** and **Open Community** both dismiss the guide for that account. Existing accounts keep their usual start screen. Use **Profile → Getting started → Try the demos** to replay the examples anytime.
+
 ## Navigation
 
-Five tabs, icons only, with Home in the middle and shown first. Home is larger than the others, in a round button with a thin cyan ring that fills with the teal-to-cyan brand gradient while active. The other active tabs get a soft cyan disc and a small navy dot. Each tab keeps its name for screen readers and a long-press tooltip.
+All accounts open on **Community**. Location access still waits until Route opens. A single teal-to-cyan circle with a white border follows the selected tab. It moves instantly when reduced motion is enabled. Each icon has a screen reader label and a long-press tooltip.
 
 | Role | Tabs |
 |---|---|
-| Member, leader, guest | Community, Route, **Home**, Services, Profile |
-| Service provider | Listings, Route, **Home**, Services, Profile |
-| Platform administrator | Admin, Community, **Home**, Route, Profile |
+| Member, Leader, Co-Leader | Route, Marketplace, **Community**, Analytics |
+| Guest | Route, Marketplace, **Community**, Analytics |
+| Service provider | Listings, Route, **Community**, Services, Profile |
+| Platform administrator | Home, **Community**, Route, Profile |
 
-- **Home** is the EV news feed under the EVyahe logo, with search and notifications. It has no module shortcuts; the tab bar reaches every module.
-- **Community** holds groups, discovery and events. Events have no tab of their own; each community and tribe also has its own Events tab.
+- Members, guests and providers open **News** from the document icon in Community. Administrators use Home. Members and guests open **Profile** from the header avatar. Providers and administrators use the Profile tab.
+- **Profile → Admin tools** opens approvals, verification, moderation, reference data and the audit log for platform administrators. Losing that role closes the console and any open review. Group Leaders and Co-Leaders retain their group tools inside the groups they manage.
+- **Community** holds groups, discovery, Forums, Petitions and events. Each community and Tribe also has its own Events tab.
+- **Community → Chats** lists eligible members’ group and Tribe conversations with recent messages, unread counts and mute settings. Open the same conversation from its group header. The info menu links back to group details and members.
 - **Route** is the map: stations, route planning and the navigation view.
-- **Services** is the service and parts directory plus the cost comparison.
+- **Marketplace** retains the existing service and parts directory, provider details and reviews. The search button also finds stations, groups and events. Providers still see the directory under **Services**.
+- **Analytics** includes the same cost comparison as Marketplace, the latest station conditions from the last 24 hours, the share of working reports over 90 days, and coverage by city. **My connector** filters for the selected vehicle. Open a city to inspect stations or plan a route. Leaders and Co-Leaders can open insights for groups they manage. All summaries use existing records and permissions.
 - **Profile** shows the photo, name and signed-in email when available. **Edit profile → Account** shows the role and any verified ownership. The menu keeps My EV, charging preferences, communities and activity, notifications, privacy, password and sign out together.
 
 Inside a module, functions are switched with text tabs (bold label, short teal line under the active one), not pills or outlined buttons. `PillRow` and `SegmentedTabs` in `lib/core/widgets/basics.dart` are the only two tab styles. `ChoicePill` is kept for form choices such as a category or tags, not for navigation.
@@ -57,10 +67,10 @@ The six modules of the approved proposal, and where each lives. Code comments st
 |---|---|---|---|
 | M1 EV Charging and Routes | F1–F4 | `lib/features/route`, `lib/features/charging/station_detail_screen.dart`, `tools_screens.dart` (range and trip checks) | Ranked compatible stations, status reports and queue check-ins, round-trip range check, trip planning with up to two charging stops and a safety reserve, shared trip review and map selection, "Route here" from stations and providers |
 | M2 EV After Sales Market | F5–F9 | `lib/features/charging/services_screen.dart`, `provider_detail_screen.dart`, `lib/features/provider` | Cross-brand directory of verified providers and sellers, search and filters, provider listings, tribe recommendations |
-| M3 EV Community | F10–F14 | `lib/features/engagement/discussion_screens.dart`, reviews in `lib/features/shared` | Tagged discussions and Q&A, replies, station and provider reviews, helpfulness votes, verified-owner labels, content reports |
+| M3 EV Community | F10–F14 | `lib/features/forums`, `lib/features/engagement/discussion_screens.dart`, reviews in `lib/features/shared` | Verified public Forums, group discussions and Q&A, replies, station and provider reviews, helpfulness votes, verified-owner labels, content reports |
 | M4 Community Engagement Hub | F15–F20 | `lib/features/community`, `lib/features/events`, `lib/features/engagement/proposal_screens.dart`, `voice_screens.dart` | Communities and tribes with roles, join requests, announcements, events with each attendee's vehicle and a route check, proposals and polls, concern board and concern summaries |
-| M5 Analytics | F21–F27 | `tools_screens.dart` (cost comparison), `lib/features/admin/insights_screen.dart` | Home, public charging and fuel cost comparison; coverage and station reliability on the leader dashboard. Vehicle records and the platform dashboard are not built yet |
-| M6 Admin | F28–F32 | `lib/features/admin` | Roles, approvals of communities and listings, owner verification, moderation queue, reference data, audit log |
+| M5 Analytics | F21–F27 | `lib/features/analytics`, `lib/domain/station_coverage.dart`, `tools_screens.dart`, `lib/features/admin/insights_screen.dart` | Home, public charging and fuel cost estimates, station reports, connector matches, city coverage and authorized group insights |
+| M6 Profile → Admin tools | F28–F32 | `lib/features/admin` | Roles, approvals of communities and listings, owner verification, moderation queue, reference data, audit log |
 
 See `docs/codebase-assessment.md` for which features are done, partial or missing.
 
@@ -79,7 +89,7 @@ The rules in `lib/domain` have no Flutter or backend dependencies, so they can m
 
 ## EV news
 
-Home shows EV news, Philippine coverage first. It is an addition outside modules M1 to M6.
+The News screen shows Philippine coverage first. Providers access it through Community and administrators through Home.
 
 - The Edge Function `supabase/functions/fetch-ev-news` reads the RSS feeds listed in the `news_sources` table and stores each item in `news_articles`. A database schedule runs it every day at 6:00 AM Philippine time (`supabase/schedule_news.sql`).
 - Before deploying the protected function, store the same randomly generated value of at least 32 characters in the project's existing Supabase Vault as `news_cron_secret` and in Edge Function secrets as `NEWS_CRON_SECRET`. Keep it out of the app, SQL files and logs. Run `supabase/schedule_news.sql` with the project placeholders filled in locally, then deploy `fetch-ev-news`. The legacy anon token still passes the gateway. The function separately checks the job credential or a signed-in administrator's current profile for manual POST requests.
@@ -212,6 +222,17 @@ The project `evyahe` (Singapore region) already has the nine base migrations, th
    - `supabase/migrations/20261130000008_api_usage.sql` (usage log for the per-user routing limit), then deploy `supabase/functions/mapbox-directions` and set its `MAPBOX_SERVER_TOKEN` secret (see `docs/mapbox-setup.md`)
    - `supabase/migrations/20261205000009_report_status_on_insert.sql` (new content reports start as open, or escalated for reviews)
    - `supabase/migrations/20261228000011_admin_access.sql` (protects escalated reports and prevents changing the report target during community review)
+   - `supabase/migrations/20261229000012_community_membership.sql` (membership approvals, Tribe access and group permissions)
+   - `supabase/migrations/20261229000013_group_role_notifications.sql` (Co-Leader wording for new role notifications)
+   - `supabase/migrations/20261229000014_group_chat_foundation.sql` (private group messages, access rules and per-member read and mute preferences)
+   - `supabase/migrations/20261229000015_group_chat_realtime.sql` (chat activity and access signals in the existing `supabase_realtime` publication)
+   - `supabase/migrations/20261229115349_group_chat_images.sql` (private chat photos, Storage policies and image message function)
+   - `supabase/migrations/20261229165721_group_chat_moderation_notifications.sql` (private message reports, group review and in-app unread alerts)
+   - `supabase/migrations/20261229170917_public_forums.sql` (public forum posts and replies, verified publishing and paged reads)
+   - `supabase/migrations/20261229172333_forum_feedback.sql` (private ratings, forum reports and audited moderation)
+   - `supabase/migrations/20261229173921_group_petitions.sql` (private group petitions, review discussions and voting)
+   - `supabase/migrations/20261229180223_public_petitions.sql` (publication, personal support, group endorsements and final outcomes)
+   - `supabase/migrations/20261230041527_getting_started.sql` (offer the optional account guide to new profiles only)
    - `supabase/seed.sql` (sample vehicles, stations, providers and reference data)
 3. Copy `supabase.example.json` to `supabase.json` and fill in the project URL and publishable key from Project Settings > API. `supabase.json` is ignored by git.
 4. Run the app with the settings:
@@ -234,8 +255,51 @@ How it fits together:
 
 - `lib/data/remote/remote_store.dart` is the interface the app depends on; `supabase_store.dart` implements it.
 - `lib/data/remote/row_mapping.dart` converts database rows to models and back.
-- `AppState` applies a change in memory first, then sends it. If the server rejects it, the user sees the message and the records reload. Pull down on any tab to reload.
+- `AppState` waits for confirmation before granting group membership or roles. Most other edits appear immediately. If the server rejects a change, the user sees the message and the records reload. Pull down on any tab to reload.
+- Apply the community membership and role notification migrations before deploying this client. The database consumes a join request when it admits the applicant and revokes Tribe access when the parent membership ends. Leaders manage rules and Co-Leaders from the group's settings and Members tab. Co-Leaders can review requests, remove ordinary members, and moderate content in their own group. The stored role remains `officer`. A Tribe leader needs a leadership handoff before leaving the parent group. Run `supabase/tests/community_membership.sql` in a disposable database after migrations. The test rolls back its fixtures.
 - The shell, console and administrative actions check the active account against its loaded profile. Database row-level security checks the caller independently. Community leaders and officers can review open reports in their groups. Only administrators can finalize escalations. Test with `supabase/tests/admin_access.sql` in a disposable Supabase database after applying the migrations. It rolls back its fixtures.
+
+#### Group petitions
+
+- Open a community or Tribe and choose **Voice → Group petitions**. Participating members can draft when the group allows member proposals. Leaders and Co-Leaders can always draft in their groups. Starting from a concern copies its title and background without changing its supporters or the original concern.
+- The author and group managers can see the draft. Submitting opens a group discussion. Returning to draft starts a new revision, so earlier comments cannot unlock voting on changed text.
+- After a comment on the current revision, a Leader or Co-Leader sets the minimum turnout and opens a seven-day vote. This locks the petition text and discussion. Members can change their own vote until the deadline. While voting is open, only turnout and the viewer's own choice are shown.
+- At the deadline, the server requires both the minimum turnout and more than half of votes in favor. Ties and insufficient turnout are rejected. Votes cast while eligible remain counted after a member leaves. A rejected petition can be revised as a new draft. Approval stays within the group until its Leader publishes the petition.
+- The app loads private pages on demand through `group_petitions` and sends changes through `change_petition`. The private tables stay outside the shared snapshot and Realtime publication. Existing polls, concerns and position summaries retain their own workflows.
+- Run `flutter test test/group_petitions_test.dart` and run `supabase/tests/group_petitions.sql` only in a disposable database. The SQL suite rolls back its fixtures.
+
+#### Public petitions
+
+- The originating Leader selects **Publish petition** in Voice. The server checks the current revision, Leader role and completed vote. Members' discussion, ballots and identities stay private. A published petition has a separate public number.
+- Signed-in accounts can browse **Community → Petitions**, search by group, title, objective or `#number`, and read the outcome of a closed petition. The feed loads on demand. The existing module bar stays unchanged.
+- Members can support or withdraw once per account. A Leader can confirm or withdraw one endorsement for each other group they lead. Endorsement counts the group once and leaves each member's personal choice untouched. Co-Leaders retain their internal review permissions.
+- Use **Share petition** to copy a summary or send a reference to an accessible group chat. **View petition** opens the current public record. The originating Leader can close the petition with an outcome. Closing freezes both totals.
+- `community_petitions` returns the public fields and `change_public_petition` authorizes writes. Direct table access is disabled. Run `flutter test test/public_petitions_test.dart test/navigation_motion_test.dart` and run `supabase/tests/public_petitions.sql` only in a disposable database.
+
+#### Public Forums
+
+- Community → Forums lets signed-in users, including guests, read and search titles and post text across groups. Filter by topic or select Unanswered for questions that have no replies. Public here means visible to signed-in accounts within EVyahe.
+- Only members with verified ownership can publish and reply. The app uses the existing ownership verification flow. Database policies check the current profile on every insert. PostgreSQL assigns IDs, authors and timestamps. The app waits for confirmation and retains the draft on rejection.
+- `AppState.forums` requests 20 posts or replies at a time, newest first, plus one record to detect another page. The cursor uses creation time and ID. `forum_feed` and `forum_thread` run with the caller's permissions. Neither public table is part of the global snapshot. Existing group discussions, replies and their membership rules are unchanged.
+- Verified members can mark another reader's post or reply Helpful and Credible independently. Tap a selected rating to withdraw it. Only currently verified members count toward totals. Credibility represents reader opinion. There are no percentages or global reputation scores.
+- The app calls `forum_feed_with_feedback` and `forum_thread_with_feedback` to load totals and the current user's choices with each existing page. Keep `forum_private` out of the exposed API schemas. Its ratings table has RLS enabled and no direct client grants or policies by design.
+- Any signed-in reader can report someone else's contribution once. Profile → Admin tools → Moderation shows the report and loads the original post or reply on request. Dismissal leaves the contribution visible. Removing a post also removes its replies. Removing a reply keeps its parent post intact. The decision, related report closures and audit entry commit together.
+- Run `flutter test test/public_forums_test.dart test/forum_feedback_test.dart`. Run `supabase/tests/public_forums.sql` and `supabase/tests/forum_feedback.sql` only in a disposable database. Both suites roll back their test data.
+
+#### Group chats
+
+Each approved community or Tribe uses its group ID as the conversation ID. Chat is enabled by default. A group Leader can disable it without deleting messages. Only signed-in platform members with current group membership can participate. Tribe membership also requires active parent membership. Public group visibility, an outstanding request or an administrator account alone grants no chat access.
+
+- `AppState.groupChats` loads inbox previews and 40-message history pages on demand. Use the last message ID as the exclusive cursor for older pages. The global app refresh does not fetch chat data.
+- Members see messages from the start of their current membership. Leaving clears personal read and mute preferences. Leaders and Co-Leaders can redact messages within their own groups. Redaction clears the text and keeps the message ID for pagination.
+- Apply the membership and role migrations before migrations 14 and 15. Supabase Realtime publishes small change signals from `group_chat_activity` and `group_chat_access_changes`. Keep the message and preference tables out of the publication. The foreground inbox or conversation re-reads authorized rows after changes and reconnects. The open conversation checks its membership timestamp again before restoring history.
+- Only viewing the latest end of a conversation advances its read position. The Community and News bells check counts when visible or resumed. Notifications shows up to 50 unmuted conversations and listens for activity while open. It receives group IDs, admission times and counts only. Opening an alert goes directly to its chat.
+- Profile → Notifications → Community controls chat alerts alongside other community updates. Mute a conversation from Chats or Group details → Chat notifications. Muted conversations retain their unread counts in Chats. Device push delivery is outside this release.
+- Use a received message’s menu to report text or a photo once. Leaders and Co-Leaders can open Group details → Reported messages and refresh the queue, dismiss individual reports or remove a message for everyone. They cannot review reports about their own messages. If no other moderator is eligible, the report stays pending. Removal closes all associated reports.
+- `chat_private.message_reports` has no direct client grants or RLS policies. Keep this default-deny boundary. Authenticated functions check the current group, role and membership timestamp. The queue returns 30 reports per page without reporter identities. It reads the original message and private photo without copying them to public moderation, notifications or Realtime.
+- Members can preview, remove or send one gallery photo with an optional caption. The app re-encodes pixels as a PNG up to 700 px on its longest side. The private `group-chat-images` bucket accepts PNGs up to 2 MiB. Downloads require a visible, unredacted message. Keep `chat_private` outside the exposed API schemas.
+- The client attempts Storage cleanup after failed sends and redactions. Interrupted uploads or failed cleanup may leave inaccessible objects. Check for unlinked objects before removing any via the Storage API.
+- Run `flutter test test/group_chat_test.dart test/group_chat_screen_test.dart test/group_chat_image_test.dart test/group_chat_moderation_test.dart test/community_refinement_test.dart`. Run `supabase/tests/group_chat.sql`, `supabase/tests/group_chat_images.sql` and `supabase/tests/group_chat_moderation_notifications.sql` only in a disposable database. The image suite simulates the Storage API with metadata fixtures. These suites roll back their fixtures.
 
 Privacy rules, from Section 3.11 of the proposal:
 

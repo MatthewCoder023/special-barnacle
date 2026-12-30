@@ -272,7 +272,9 @@ class IconSquare extends StatelessWidget {
         children: [
           Glass(
             radius: 16,
-            blur: 14,
+            // Impeller cannot inherit Pressable's disabled opacity through
+            // a moving backdrop filter. Keep the tint and border while dimmed.
+            blur: onTap == null ? 0 : 14,
             tint: filled ? AppColors.cyanLight : AppColors.white,
             opacity: filled ? 0.78 : 0.6,
             child: SizedBox(
@@ -464,7 +466,7 @@ class PillRow extends StatelessWidget {
   }
 }
 
-class _TextTab extends StatelessWidget {
+class _TextTab extends StatefulWidget {
   const _TextTab({
     required this.label,
     required this.selected,
@@ -476,15 +478,57 @@ class _TextTab extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_TextTab> createState() => _TextTabState();
+}
+
+class _TextTabState extends State<_TextTab> {
+  // A shortcut can select a tab outside the strip, particularly with large
+  // text. Reveal just that axis, leaving the page's vertical position alone.
+  void _reveal() {
+    if (!widget.selected) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.selected) return;
+      final strip = Scrollable.of(context, axis: Axis.horizontal);
+      final viewport = strip.context.findRenderObject()! as RenderBox;
+      final tab = context.findRenderObject()! as RenderBox;
+      if (!tab.hasSize || !viewport.hasSize) return;
+      final left = tab.localToGlobal(Offset.zero, ancestor: viewport).dx;
+      if (left >= 0 && left + tab.size.width <= viewport.size.width) return;
+      strip.position.ensureVisible(
+        tab,
+        alignment: tab.size.width > viewport.size.width ? 0 : 0.5,
+        duration: AppMotion.of(context, AppMotion.fast),
+        curve: AppMotion.enter,
+      );
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    MediaQuery.maybeSizeOf(context);
+    MediaQuery.maybeTextScalerOf(context);
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(_TextTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.selected || oldWidget.label != widget.label) _reveal();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final selected = widget.selected;
     final duration = AppMotion.of(context, AppMotion.standard);
     return Semantics(
       button: true,
       selected: selected,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Padding(
+        onTap: widget.onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -498,11 +542,12 @@ class _TextTab extends StatelessWidget {
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected ? AppColors.ink : AppColors.inkSoft,
                 ),
-                child: Text(label),
+                child: Text(widget.label),
               ),
               const SizedBox(height: 6),
               // The accent line grows out from the left under the active tab.
               AnimatedContainer(
+                key: ValueKey(duration == Duration.zero),
                 duration: duration,
                 curve: AppMotion.move,
                 height: 3,
@@ -587,6 +632,7 @@ class SegmentedTabs extends StatelessWidget {
                 ),
               ),
               AnimatedAlign(
+                key: ValueKey(duration == Duration.zero),
                 alignment: Alignment(n == 1 ? 0 : -1 + 2 * index / (n - 1), 0),
                 duration: duration,
                 curve: AppMotion.move,
@@ -691,7 +737,13 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
           ),
           if (action != null)
             Pressable(
@@ -1137,6 +1189,7 @@ class AppFade extends StatelessWidget {
 class FadeIn extends StatefulWidget {
   const FadeIn({super.key, required this.child, this.index = 0})
     : _list = false,
+      keepLeadingRows = false,
       stagger = true;
 
   /// Animate only the leading rows. Scrolling into a long list should
@@ -1146,8 +1199,12 @@ class FadeIn extends StatefulWidget {
     required this.child,
     required this.index,
     this.stagger = true,
+    this.keepLeadingRows = false,
   }) : _list = true;
 
+  /// For paged slivers whose initial rows aren't already in a fixed header.
+  /// Keep only the bounded entrance rows. Live chat arrivals are transient.
+  final bool keepLeadingRows;
   final Widget child;
   final int index;
   final bool stagger;
@@ -1157,7 +1214,18 @@ class FadeIn extends StatefulWidget {
   State<FadeIn> createState() => _FadeInState();
 }
 
-class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
+class _FadeInState extends State<FadeIn>
+    with SingleTickerProviderStateMixin, AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive =>
+      widget.keepLeadingRows && widget.index < AppMotion.entranceRows;
+
+  @override
+  void didUpdateWidget(FadeIn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.keepLeadingRows || oldWidget.keepLeadingRows) updateKeepAlive();
+  }
+
   // Decide once per keyed row so reordering never remounts its content.
   late final bool _skip =
       widget._list && widget.index >= AppMotion.entranceRows;
@@ -1203,6 +1271,7 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (_skip) return widget.child;
     return AppFade(
       opacity: _curve,
@@ -1269,6 +1338,7 @@ class BarList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final max = items.fold<num>(0, (m, e) => e.$2 > m ? e.$2 : m);
+    final reduced = AppMotion.reduced(context);
     return Column(
       children: [
         for (var i = 0; i < items.length; i++)
@@ -1277,24 +1347,26 @@ class BarList extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        items[i].$1,
-                        style: const TextStyle(fontSize: 13),
+                MergeSemantics(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          items[i].$1,
+                          style: const TextStyle(fontSize: 13),
+                        ),
                       ),
-                    ),
-                    Text(
-                      items[i].$2 is int
-                          ? '${items[i].$2}'
-                          : items[i].$2.toStringAsFixed(0),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                      Text(
+                        items[i].$2 is int
+                            ? '${items[i].$2}'
+                            : items[i].$2.toStringAsFixed(0),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 5),
                 ClipRRect(
@@ -1304,7 +1376,8 @@ class BarList extends StatelessWidget {
                     color: AppColors.cyanSoft,
                     alignment: Alignment.centerLeft,
                     child: AnimatedFractionallySizedBox(
-                      duration: AppMotion.of(context, AppMotion.slow),
+                      key: ValueKey(reduced),
+                      duration: reduced ? Duration.zero : AppMotion.slow,
                       curve: AppMotion.move,
                       widthFactor: max == 0
                           ? 0

@@ -26,6 +26,8 @@ import '../../state/navigation_voice.dart';
 import '../charging/station_detail_screen.dart';
 import '../charging/tools_screens.dart';
 import '../shared/shared_widgets.dart';
+import '../shell/app_shell.dart';
+import '../shell/module_shortcuts.dart';
 import 'battery_summary.dart';
 import 'charging_stop_sheet.dart';
 import 'destination_search.dart';
@@ -686,6 +688,8 @@ class _RouteScreenState extends State<RouteScreen>
     final safeWidth = size.width - pad.horizontal;
     final landscape = size.width > size.height && safeWidth >= 480;
     final sideWidth = landscape ? math.min(420.0, safeWidth * 0.49) : 0.0;
+    final showProfile = AppShell.hasHeaderShortcuts(context) &&
+        !picking && safeWidth - sideWidth >= 270;
     final available = math.max(0.0, size.height - pad.vertical - 18);
     final topLimit = available * (landscape ? 0.46 : 0.32);
     final compact =
@@ -766,6 +770,10 @@ class _RouteScreenState extends State<RouteScreen>
                       ),
                     ),
                   ),
+                ] else if (showProfile) const Spacer(),
+                if (showProfile) ...[
+                  const SizedBox(width: 8),
+                  const ProfileShortcut(),
                 ],
               ],
             ),

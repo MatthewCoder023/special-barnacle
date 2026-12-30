@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../domain/charging_rules.dart';
 import '../../state/app_state.dart';
 import '../shared/shared_widgets.dart';
+import '../shell/module_shortcuts.dart';
 import 'provider_detail_screen.dart';
 import 'tools_screens.dart';
 
@@ -16,7 +17,8 @@ import 'tools_screens.dart';
 /// sellers, plus the cost comparison tool. It is a directory only; EVYAHE
 /// does not process bookings, payments or warranty claims.
 class ServicesScreen extends StatefulWidget {
-  const ServicesScreen({super.key});
+  const ServicesScreen({super.key, this.marketplace = false});
+  final bool marketplace;
 
   @override
   State<ServicesScreen> createState() => _ServicesScreenState();
@@ -33,46 +35,30 @@ class _ServicesScreenState extends State<ServicesScreen> {
         ? null
         : ProviderCategory.values[_category - 1];
     // Providers have no status reports, so they are ranked by travel time.
-    final list =
-        state.directory
-            .where((p) => category == null || p.category == category)
-            .toList()
-          ..sort(
-            (a, b) => Geo.roadKm(
-              here.lat,
-              here.lng,
-              a.lat,
-              a.lng,
-            ).compareTo(Geo.roadKm(here.lat, here.lng, b.lat, b.lng)),
-          );
+    final list = state.directory
+        .where((p) => category == null || p.category == category)
+        .toList();
+    final distances = {
+      for (final p in list) p: Geo.roadKm(here.lat, here.lng, p.lat, p.lng),
+    };
+    list.sort((a, b) => distances[a]!.compareTo(distances[b]!));
     final text = Theme.of(context).textTheme;
 
     return TabPage(
-      title: 'Services',
-      children: [
-        AppCard(
-          color: AppColors.cyanLight,
-          onTap: () => pushScreen(context, const CostComparisonScreen()),
-          child: Row(
-            children: [
-              const AppIcon('wallet', size: 22),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Cost comparison', style: text.titleSmall),
-                    const Text(
-                      'Monthly costs for home charging, public charging and fuel',
-                      style: TextStyle(fontSize: 12.5),
-                    ),
-                  ],
-                ),
-              ),
-              const AppIcon('chevron', size: 16),
-            ],
-          ),
+      title: widget.marketplace ? 'Marketplace' : 'Services',
+      actions: widget.marketplace
+          ? moduleShortcuts(context, search: true)
+          : const [],
+      rows: rowsAfterEntrance(
+        list,
+        (p) => ProviderCard(key: ValueKey(p.id), provider: p),
+        footer: Text(
+          'A cross-brand directory. EVyahe does not process bookings, payments or warranty claims.',
+          style: text.bodySmall,
         ),
+      ),
+      children: [
+        const CostComparisonCard(),
         const SizedBox(height: 16),
         PillRow(
           padding: EdgeInsets.zero,
@@ -90,7 +76,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                   icon: 'wrench',
                   title: 'No providers in this category',
                 ),
-              for (final (i, p) in list.indexed)
+              for (final (i, p) in list.take(AppMotion.entranceRows).indexed)
                 FadeIn.list(
                   key: ValueKey(p.id),
                   index: i,
@@ -98,10 +84,6 @@ class _ServicesScreenState extends State<ServicesScreen> {
                 ),
             ],
           ),
-        ),
-        Text(
-          'A cross-brand directory. EVyahe does not process bookings, payments or warranty claims.',
-          style: text.bodySmall,
         ),
       ],
     );

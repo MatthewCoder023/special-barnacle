@@ -82,6 +82,10 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       visibility: _visibility,
       announce: _announce,
     );
+    if (event == null) {
+      showToast(context, 'Select a group you manage.');
+      return;
+    }
     Navigator.of(context).pop();
     showToast(context, 'Event created. Members were notified.');
     pushScreen(context, EventDetailScreen(eventId: event.id));

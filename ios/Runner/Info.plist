@@ -33,7 +33,7 @@
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>EVYAHE uses a photo you choose as your profile picture.</string>
+	<string>EVyahe uses photos you choose for your profile or to share in a group chat.</string>
 	<key>CFBundleName</key>
 	<string>evyahe</string>
 	<key>CFBundlePackageType</key>

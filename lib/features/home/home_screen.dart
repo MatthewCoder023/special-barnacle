@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/brand.dart';
+import '../../data/group_chat.dart';
 import '../../state/app_state.dart';
 import 'news_widgets.dart';
 import 'notifications_screen.dart';
@@ -12,7 +13,8 @@ import 'search_screen.dart';
 
 /// The active story fills Home. The toolbar and shell stay in place on swipes.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.onBack});
+  final VoidCallback? onBack;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -75,6 +77,8 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Row(
               children: [
+                if (widget.onBack != null)
+                  IconSquare(icon: 'back', label: 'Back', onTap: widget.onBack),
                 Flexible(
                   fit: wide ? FlexFit.loose : FlexFit.tight,
                   child: const Align(
@@ -97,12 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onTap: () => pushScreen(context, const SearchScreen()),
                 ),
                 const SizedBox(width: 8),
-                IconSquare(
-                  icon: 'notifications',
-                  label: 'Notifications',
-                  dot: state.unreadCount > 0,
-                  onTap: () => pushScreen(context, const NotificationsScreen()),
-                ),
+                const NotificationBell(),
               ],
             ),
             if (secondRow)
@@ -187,4 +186,78 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
+}
+
+class NotificationBell extends StatelessWidget {
+  const NotificationBell({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    if (state.unreadCount == 0 &&
+        state.groupChats.alertsEnabled &&
+        !state.loading &&
+        TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true)) {
+      return _ChatBell(key: ValueKey(state.me.id));
+    }
+    return _bell(context, state.unreadCount > 0);
+  }
+}
+
+Widget _bell(BuildContext context, bool unread) => Semantics(
+  value: unread ? 'Unread notifications' : null,
+  child: IconSquare(
+    icon: 'notifications',
+    label: 'Notifications',
+    dot: unread,
+    onTap: () => pushScreen(context, const NotificationsScreen()),
+  ),
+);
+
+/// Check counts once on returning to Home, without subscribing the entire
+/// shell or loading conversation previews on a news swipe.
+class _ChatBell extends StatefulWidget {
+  const _ChatBell({super.key});
+
+  @override
+  State<_ChatBell> createState() => _ChatBellState();
+}
+
+class _ChatBellState extends State<_ChatBell> with WidgetsBindingObserver {
+  late final _chats = context.read<AppState>().groupChats;
+  Future<List<GroupChatAlert>>? _alerts;
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
+      _alerts = _chats.alerts();
+    }
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final next = _chats.alerts();
+      setState(() {
+        _alerts = next;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _alerts,
+    builder: (context, snapshot) =>
+        _bell(context, snapshot.data?.any(_chats.canShowAlert) ?? false),
+  );
 }

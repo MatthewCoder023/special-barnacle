@@ -1,3 +1,4 @@
+import 'package:evyahe/core/theme/app_colors.dart';
 import 'package:evyahe/core/theme/app_motion.dart';
 import 'package:evyahe/core/widgets/app_tab_bar.dart';
 import 'package:evyahe/core/widgets/basics.dart';
@@ -5,6 +6,7 @@ import 'package:evyahe/data/models.dart';
 import 'package:evyahe/features/home/home_screen.dart';
 import 'package:evyahe/features/home/news_widgets.dart';
 import 'package:evyahe/features/home/search_screen.dart';
+import 'package:evyahe/features/petitions/public_petitions_screen.dart';
 import 'package:evyahe/features/profile/profile_screen.dart';
 import 'package:evyahe/features/profile/profile_settings_screens.dart';
 import 'package:evyahe/features/route/route_screen.dart';
@@ -72,11 +74,116 @@ double _tabScale(WidgetTester tester, String label) => tester
     .scale
     .value;
 
+Finder get _indicator => find.descendant(
+  of: find.byType(AppTabBar),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is DecoratedBox &&
+        widget.decoration is BoxDecoration &&
+        (widget.decoration as BoxDecoration).shape == BoxShape.circle,
+  ),
+);
+
+void _expectIndicator(WidgetTester tester, String label) {
+  expect(_indicator, findsOneWidget);
+  final decoration =
+      tester.widget<DecoratedBox>(_indicator).decoration as BoxDecoration;
+  expect(decoration.gradient, AppColors.brandGradient);
+  expect((decoration.border as Border).top.color, AppColors.white);
+  final size = tester.getSize(_indicator);
+  final center = tester.getCenter(_indicator);
+  final target = tester.getRect(_tab(label));
+  expect(size.width, size.height);
+  expect(size.width, lessThan(target.shortestSide));
+  expect((center - target.center).distance, lessThan(0.01));
+  final icon = find.descendant(of: _tab(label), matching: find.byType(AppIcon));
+  expect((center - tester.getCenter(icon)).distance, lessThan(0.01));
+  expect(tester.widget<AppIcon>(icon).color, AppColors.navy);
+}
+
 void main() {
   const mobile = TargetPlatformVariant({
     TargetPlatform.android,
     TargetPlatform.iOS,
   });
+
+  for (final role in PlatformRole.values) {
+    testWidgets(
+      'one circle follows every $role module without moving its target',
+      (tester) async {
+        await _openShell(tester, role: role);
+        final bar = tester.widget<AppTabBar>(find.byType(AppTabBar));
+        final targets = {
+          for (final tab in bar.tabs)
+            tab.label: tester.getRect(_tab(tab.label)),
+        };
+        _expectIndicator(tester, 'Community');
+        final size = tester.getSize(_indicator);
+        for (final tab in bar.tabs) {
+          await tester.tap(_tab(tab.label));
+          await tester.pump();
+          await tester.pump(AppMotion.standard ~/ 2);
+          expect(_indicator, findsOneWidget);
+          await tester.pumpAndSettle();
+          _expectIndicator(tester, tab.label);
+          expect(tester.getSize(_indicator), size);
+          for (final entry in targets.entries) {
+            expect(tester.getRect(_tab(entry.key)), entry.value);
+          }
+          final icons = tester.widgetList<AppIcon>(
+            find.descendant(
+              of: find.byType(AppTabBar),
+              matching: find.byType(AppIcon),
+            ),
+          );
+          expect(icons.map((i) => i.size).toSet(), hasLength(1));
+          expect(icons.where((i) => i.color == AppColors.navy), hasLength(1));
+        }
+        await _closeShell(tester);
+      },
+      variant: mobile,
+    );
+
+    testWidgets(
+      'only the selected $role module is announced and accepts focus',
+      (tester) async {
+        await _openShell(tester, role: role);
+        final tabs = tester.widget<AppTabBar>(find.byType(AppTabBar)).tabs;
+        for (final active in tabs) {
+          await tester.tap(_tab(active.label));
+          await tester.pump();
+          await tester.pump(AppMotion.fast ~/ 2);
+          for (final tab in tabs) {
+            final selected = tab == active;
+            expect(
+              tester.getSemantics(_tab(tab.label)),
+              isSemantics(
+                label: tab.label,
+                isButton: true,
+                hasTapAction: true,
+                isSelected: selected,
+              ),
+            );
+            final page = find.byKey(ValueKey(tab.label));
+            final exclude = find
+                .descendant(of: page, matching: find.byType(ExcludeFocus))
+                .first;
+            expect(tester.widget<ExcludeFocus>(exclude).excluding, !selected);
+            final semantics = find
+                .descendant(of: page, matching: find.byType(ExcludeSemantics))
+                .first;
+            expect(
+              tester.widget<ExcludeSemantics>(semantics).excluding,
+              !selected,
+            );
+          }
+          await tester.pumpAndSettle();
+        }
+        await _closeShell(tester);
+      },
+      variant: mobile,
+    );
+  }
 
   testWidgets(
     'tab fades reverse continuously and finish immediately on reduced motion',
@@ -97,16 +204,16 @@ void main() {
       await tester.tap(_tab('Route'));
       await tester.pump();
       await tester.pump(AppMotion.standard ~/ 2);
-      final home = opacity('Home');
+      final community = opacity('Community');
       final route = opacity('Route');
-      expect(home, inExclusiveRange(0, 0.3));
+      expect(community, inExclusiveRange(0, 0.3));
       expect(route, closeTo(0.5, 0.01));
-      await tester.tap(_tab('Home'));
+      await tester.tap(_tab('Community'));
       await tester.pump();
-      expect(opacity('Home'), closeTo(home, 0.001));
+      expect(opacity('Community'), closeTo(community, 0.001));
       expect(opacity('Route'), closeTo(route, 0.001));
       await tester.pump(const Duration(milliseconds: 30));
-      expect(opacity('Home'), greaterThan(home));
+      expect(opacity('Community'), greaterThan(community));
       expect(opacity('Route'), lessThan(route));
       await tester.pumpWidget(
         ChangeNotifierProvider(
@@ -114,7 +221,7 @@ void main() {
           child: _app(const AppShell(), reduced: true),
         ),
       );
-      expect(opacity('Home'), 1);
+      expect(opacity('Community'), 1);
       expect(opacity('Route'), 0);
       expect(tester.element(find.byType(RouteScreen)), same(map));
       await _closeShell(tester);
@@ -147,7 +254,7 @@ void main() {
           const FakeAccessibilityFeatures(reduceMotion: true);
       await tester.pump();
       expect(opacity.value, 1);
-      await tester.tap(_tab('Home'));
+      await tester.tap(_tab('Community'));
       await tester.pump();
       expect(opacity.value, 0);
       expect(tester.element(find.byType(RouteScreen)), same(route));
@@ -157,10 +264,12 @@ void main() {
   );
 
   testWidgets(
-    'rapid switches keep the Home scroll position and mute hidden tabs',
+    'rapid switches keep the News scroll position and mute hidden tabs',
     (tester) async {
       final state = await _openShell(tester);
-      expect(_selected(tester), 'Home');
+      expect(_selected(tester), 'Community');
+      await tester.tap(find.bySemanticsLabel('News').hitTestable());
+      await tester.pumpAndSettle();
       final home = tester.element(find.byType(HomeScreen));
       final scroll = tester.state<ScrollableState>(
         find
@@ -179,9 +288,9 @@ void main() {
       await tester.tap(_tab('Community'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 45));
-      await tester.tap(_tab('Profile'));
+      await tester.tap(find.bySemanticsLabel('Profile').hitTestable());
       await tester.pump();
-      expect(_selected(tester), 'Profile');
+      expect(_selected(tester), 'Community');
       expect(TickerMode.valuesOf(home).enabled, isFalse);
       expect(
         TickerMode.valuesOf(tester.element(find.byType(ProfileScreen))).enabled,
@@ -189,7 +298,9 @@ void main() {
       );
       expect(find.semantics.byLabel('EV news'), findsNothing);
       expect(state.locationAccess, isNull);
-      await tester.tap(_tab('Home'));
+      await tester.tap(_tab('Community'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('News').hitTestable());
       await tester.pumpAndSettle();
       expect(tester.element(find.byType(HomeScreen)), same(home));
       expect(scroll.position.pixels, pageHeight);
@@ -198,6 +309,53 @@ void main() {
     },
     variant: mobile,
   );
+
+  for (final role in PlatformRole.values) {
+    testWidgets(
+      'Community petitions preserve every $role module and navigation state',
+      (tester) async {
+        final state = await _openShell(tester, role: role, reduced: true);
+        final original = tester.widget<AppTabBar>(find.byType(AppTabBar));
+        final labels = original.tabs.map((tab) => tab.label).toList();
+        final home = tester.element(find.byType(HomeScreen));
+        final route = tester.element(find.byType(RouteScreen));
+        final account = state.currentUser;
+        expect(original.tabs[original.index].label, 'Community');
+        AppShell.goTo(home, 'Community', communityView: 'Petitions');
+        await tester.pumpAndSettle();
+        expect(find.byType(PublicPetitionsScreen), findsOneWidget);
+        final field = find.descendant(
+          of: find.byType(PublicPetitionsScreen),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(field, 'Laguna');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+        for (final label in [...labels.reversed, 'Community']) {
+          await tester.tap(_tab(label));
+          await tester.pumpAndSettle();
+          expect(_selected(tester), label);
+          final bar = tester.widget<AppTabBar>(find.byType(AppTabBar));
+          expect(bar.tabs.map((t) => t.label), labels);
+          expect(state.currentUser, same(account));
+          expect(tester.takeException(), isNull);
+        }
+        expect(
+          find.descendant(
+            of: find.byType(PublicPetitionsScreen),
+            matching: find.text('Laguna'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.element(find.byType(HomeScreen)), same(home));
+        expect(tester.element(find.byType(RouteScreen)), same(route));
+        expect(labels, isNot(contains('Admin')));
+        expect(labels, isNot(contains('Chats')));
+        await _closeShell(tester);
+      },
+      variant: mobile,
+    );
+  }
 
   testWidgets('admin shortcuts and Route here select the role-specific slot', (
     tester,
@@ -215,7 +373,7 @@ void main() {
     state.requestRoute(const Place('Destination', 14.55, 121.04));
     await tester.pumpAndSettle();
     expect(_selected(tester), 'Route');
-    expect(tester.widget<AppTabBar>(find.byType(AppTabBar)).index, 3);
+    expect(tester.widget<AppTabBar>(find.byType(AppTabBar)).index, 2);
     expect(state.routeRequest, isNull);
     expect(
       TickerMode.valuesOf(tester.element(find.byType(RouteScreen))).enabled,
@@ -232,12 +390,12 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await _openShell(tester);
-      final target = tester.getRect(_tab('Profile'));
-      final idle = _tabScale(tester, 'Profile');
-      final home = _tabScale(tester, 'Home');
+      final target = tester.getRect(_tab('Analytics'));
+      final idle = _tabScale(tester, 'Analytics');
+      final community = _tabScale(tester, 'Community');
       expect(target.height, AppTabBar.height);
       expect(target.width, greaterThanOrEqualTo(48));
-      expect(home, greaterThan(idle));
+      expect(community, greaterThan(idle));
       expect(
         find.descendant(
           of: find.byType(AppTabBar),
@@ -251,26 +409,26 @@ void main() {
       await tester.pump(AppMotion.standard ~/ 2);
       final growing = _tabScale(tester, 'Route');
       expect(growing, greaterThan(idle));
-      expect(_tabScale(tester, 'Home'), lessThan(home));
-      await tester.tap(_tab('Profile'));
+      expect(_tabScale(tester, 'Community'), lessThan(community));
+      await tester.tap(_tab('Analytics'));
       await tester.pump();
       expect(_tabScale(tester, 'Route'), closeTo(growing, 0.001));
       await tester.pump(AppMotion.standard);
-      final peak = _tabScale(tester, 'Profile');
+      final peak = _tabScale(tester, 'Analytics');
       expect(peak, greaterThan(growing));
       expect(_tabScale(tester, 'Route'), idle);
-      expect(tester.getRect(_tab('Profile')), target);
+      expect(tester.getRect(_tab('Analytics')), target);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(AppMotion.standard);
-      final resting = _tabScale(tester, 'Profile');
+      final resting = _tabScale(tester, 'Analytics');
       expect(resting, inExclusiveRange(idle, peak));
-      expect(_selected(tester), 'Profile');
+      expect(_selected(tester), 'Analytics');
 
-      await tester.tap(_tab('Profile'));
+      await tester.tap(_tab('Analytics'));
       await tester.pump();
       await tester.pump(AppMotion.standard);
-      expect(_tabScale(tester, 'Profile'), peak);
-      expect(tester.getRect(_tab('Profile')), target);
+      expect(_tabScale(tester, 'Analytics'), peak);
+      expect(tester.getRect(_tab('Analytics')), target);
       await _closeShell(tester);
     },
     variant: mobile,
@@ -282,19 +440,19 @@ void main() {
       final dispatcher = tester.platformDispatcher;
       addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
       await _openShell(tester);
-      final idle = _tabScale(tester, 'Profile');
+      final idle = _tabScale(tester, 'Analytics');
       final press = await tester.startGesture(
-        tester.getCenter(_tab('Profile')),
+        tester.getCenter(_tab('Analytics')),
       );
       await tester.pump(AppMotion.fast);
       await tester.pump(AppMotion.standard);
-      expect(_tabScale(tester, 'Profile'), greaterThan(idle));
+      expect(_tabScale(tester, 'Analytics'), greaterThan(idle));
       await press.cancel();
       await tester.pumpAndSettle();
-      expect(_selected(tester), 'Home');
-      expect(_tabScale(tester, 'Profile'), idle);
+      expect(_selected(tester), 'Community');
+      expect(_tabScale(tester, 'Analytics'), idle);
 
-      await tester.tap(_tab('Profile'));
+      await tester.tap(_tab('Analytics'));
       await tester.pump();
       await tester.pump(AppMotion.standard ~/ 2);
       dispatcher.accessibilityFeaturesTestValue =
@@ -310,11 +468,13 @@ void main() {
         ),
         findsNothing,
       );
-      final selected = _tabScale(tester, 'Profile');
+      final selected = _tabScale(tester, 'Analytics');
       expect(selected, greaterThan(idle));
+      _expectIndicator(tester, 'Analytics');
       await tester.tap(_tab('Route'));
       await tester.pump();
-      expect(_tabScale(tester, 'Profile'), idle);
+      _expectIndicator(tester, 'Route');
+      expect(_tabScale(tester, 'Analytics'), idle);
       expect(_tabScale(tester, 'Route'), selected);
       await tester.pump(const Duration(seconds: 1));
       expect(_tabScale(tester, 'Route'), selected);
@@ -333,21 +493,20 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         await _openShell(tester, role: role);
         final order = switch (role) {
-          PlatformRole.admin => [
-            'Admin',
-            'Community',
-            'Home',
-            'Route',
-            'Profile',
-          ],
+          PlatformRole.admin => ['Home', 'Community', 'Route', 'Profile'],
           PlatformRole.provider => [
             'Listings',
             'Route',
-            'Home',
+            'Community',
             'Services',
             'Profile',
           ],
-          _ => ['Community', 'Route', 'Home', 'Services', 'Profile'],
+          PlatformRole.member || PlatformRole.guest => [
+            'Route',
+            'Marketplace',
+            'Community',
+            'Analytics',
+          ],
         };
         void checkTabs(String active) {
           final bar = tester.widget<AppTabBar>(find.byType(AppTabBar));
@@ -361,7 +520,8 @@ void main() {
           }
         }
 
-        checkTabs('Home');
+        const initial = 'Community';
+        checkTabs(initial);
         await tester.tap(_tab('Route'));
         await tester.pump();
         await tester.pump(AppMotion.standard ~/ 2);
@@ -369,9 +529,11 @@ void main() {
         tester.view.physicalSize = const Size(844, 390);
         await tester.pumpAndSettle();
         checkTabs('Route');
-        await tester.tap(_tab('Home'));
+        _expectIndicator(tester, 'Route');
+        await tester.tap(_tab(initial));
         await tester.pumpAndSettle();
-        checkTabs('Home');
+        checkTabs(initial);
+        _expectIndicator(tester, initial);
         await _closeShell(tester);
       },
       variant: mobile,
@@ -396,7 +558,7 @@ void main() {
                 child: AppTabBar(
                   tabs: const [
                     AppTab('route', 'Route'),
-                    AppTab('home', 'Home', prominent: true),
+                    AppTab('home', 'Home'),
                     AppTab('profile', 'Profile'),
                     AppTab('community', 'Community'),
                     AppTab('wrench', 'Services'),
@@ -410,20 +572,11 @@ void main() {
         ),
         reduced: reduced,
       );
-      final highlight = find.descendant(
-        of: find.byType(AnimatedSlide),
-        matching: find.byType(AnimatedOpacity),
-      );
-      double center() => tester.getCenter(highlight).dx;
-      void checkHighlight() {
-        final size = tester.getSize(highlight);
-        expect(size.width, greaterThan(size.height));
-        expect(size.width, lessThan(tester.getSize(_tab('Route')).width));
-        expect(tester.widget<AnimatedOpacity>(highlight).opacity, 1);
-      }
+      double center() => tester.getCenter(_indicator).dx;
 
       await tester.pumpWidget(bar(0));
-      checkHighlight();
+      _expectIndicator(tester, 'Route');
+      expect(tester.getSize(_indicator), const Size.square(54));
       // Active state is carried by the sliding highlight and semantics alone.
       expect(
         find.descendant(
@@ -449,14 +602,19 @@ void main() {
       await tester.pump(AppMotion.standard);
       expect(center(), closeTo(left, 0.01));
       await tester.pumpWidget(bar(2, reduced: true, width: 320, rtl: true));
-      checkHighlight();
-      expect(center(), closeTo(tester.getCenter(_tab('Profile')).dx, 0.01));
+      _expectIndicator(tester, 'Profile');
       await tester.pumpWidget(bar(1, reduced: true, width: 320, rtl: true));
-      expect(tester.widget<AnimatedOpacity>(highlight).opacity, 0);
-      expect(
-        tester.getSize(_tab('Profile')).shortestSide,
-        greaterThanOrEqualTo(48),
-      );
+      _expectIndicator(tester, 'Home');
+
+      // A narrow parent can constrain the bar even on a wide display.
+      await tester.pumpWidget(bar(4, width: 240, rtl: true));
+      await tester.pumpAndSettle();
+      _expectIndicator(tester, 'Services');
+      expect(tester.getSize(_indicator), const Size.square(42));
+      expect(tester.getSize(_tab('Services')).shortestSide, 48);
+      await tester.pumpWidget(bar(4, width: 240));
+      _expectIndicator(tester, 'Services');
+      expect(center(), greaterThan(tester.getCenter(_tab('Route')).dx));
     },
   );
 
@@ -464,6 +622,8 @@ void main() {
     'opening Search during a news filter reversal ignores old image tags',
     (tester) async {
       await _openShell(tester);
+      await tester.tap(find.bySemanticsLabel('News').hitTestable());
+      await tester.pumpAndSettle();
       await tester.tap(find.text('World'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 65));
@@ -474,7 +634,7 @@ void main() {
       await tester.pump();
       // Repeated reversals should only paint one copy of each region.
       expect(find.byType(PageView), findsNWidgets(2));
-      await tester.tap(find.bySemanticsLabel('Search'));
+      await tester.tap(find.bySemanticsLabel('Search').hitTestable());
       await tester.pumpAndSettle();
       expect(find.byType(SearchScreen), findsOneWidget);
       await tester.binding.handlePopRoute();
@@ -495,7 +655,7 @@ void main() {
     tester,
   ) async {
     await _openShell(tester);
-    await tester.tap(_tab('Profile'));
+    await tester.tap(find.bySemanticsLabel('Profile').hitTestable());
     await tester.pumpAndSettle();
     final photo = find.byType(ProfileAvatar);
     expect(tester.getSize(photo), const Size.square(70));
@@ -503,7 +663,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 75));
     expect(find.byType(EditProfileScreen), findsOneWidget);
-    final flying = find.byType(Avatar);
+    // Small header shortcuts stay mounted behind the active Profile screen.
+    final flying = find.byWidgetPredicate((w) => w is Avatar && w.size >= 70);
     expect(flying, findsOneWidget);
     expect(tester.getRect(flying).width, inExclusiveRange(70, 96));
     await tester.pumpAndSettle();
@@ -511,7 +672,10 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.getSize(photo), const Size.square(70));
-    expect(_selected(tester), 'Profile');
+    expect(_selected(tester), 'Community');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('News').hitTestable(), findsOneWidget);
     await _closeShell(tester);
   }, variant: mobile);
 

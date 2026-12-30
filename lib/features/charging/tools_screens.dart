@@ -673,6 +673,39 @@ class _StopRange extends StatelessWidget {
   }
 }
 
+/// Both Marketplace and Analytics open the same editable calculator.
+class CostComparisonCard extends StatelessWidget {
+  const CostComparisonCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return AppCard(
+      color: AppColors.cyanLight,
+      onTap: () => pushScreen(context, const CostComparisonScreen()),
+      child: Row(
+        children: [
+          const AppIcon('wallet', size: 22),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Cost comparison', style: text.titleSmall),
+                const Text(
+                  'Monthly costs for home charging, public charging and fuel',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          const AppIcon('chevron', size: 16),
+        ],
+      ),
+    );
+  }
+}
+
 /// Monthly cost of home charging, public charging and fuel.
 class CostComparisonScreen extends StatefulWidget {
   const CostComparisonScreen({super.key});

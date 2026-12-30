@@ -17,7 +17,10 @@ import 'welcome_screen.dart';
 /// First-run onboarding: three slides, each with something to try, then
 /// straight into sign-up. The slides use illustrative sample content.
 class WelcomeScreen extends StatefulWidget {
-  const WelcomeScreen({super.key, this.logoReveal});
+  const WelcomeScreen({super.key, this.logoReveal, this.replay = false});
+
+  /// A signed-in replay returns to the guide without opening authentication.
+  final bool replay;
 
   final Animation<double>? logoReveal;
 
@@ -36,12 +39,21 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     super.dispose();
   }
 
-  void _continue({bool signIn = false}) {
+  bool _opening = false;
+
+  Future<void> _continue({bool signIn = false}) async {
+    if (_opening) return;
+    _opening = true;
+    if (widget.replay) {
+      Navigator.of(context).pop();
+      return;
+    }
     final remote = context.read<AppState>().isRemote;
-    pushScreen(
+    await pushScreen(
       context,
       remote ? AuthScreen(startWithSignIn: signIn) : const SignInScreen(),
     );
+    _opening = false;
   }
 
   void _next() {
@@ -60,17 +72,25 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   Widget build(BuildContext context) {
     final remote = context.read<AppState>().isRemote;
     final last = _page == _count - 1;
+    final compact = MediaQuery.sizeOf(context).height < 540;
     return Scaffold(
       body: AppBackdrop(
         child: SafeArea(
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 14, 16, 0),
+                padding: EdgeInsets.fromLTRB(24, compact ? 0 : 14, 16, 0),
                 child: Row(
                   children: [
-                    BrandLogo(size: 21, reveal: widget.logoReveal),
-                    const Spacer(),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: BrandLogo(size: 21, reveal: widget.logoReveal),
+                        ),
+                      ),
+                    ),
                     ExcludeFocus(
                       excluding: last,
                       child: ExcludeSemantics(
@@ -81,7 +101,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                           child: IgnorePointer(
                             ignoring: last,
                             child: AppButton(
-                              label: 'Skip',
+                              label: widget.replay ? 'Close' : 'Skip',
                               kind: AppButtonKind.ghost,
                               small: true,
                               onTap: _continue,
@@ -104,7 +124,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       demo: const _CommunityDemo(),
                       title: 'Find your',
                       accent: 'people.',
-                      body: 'Join EV communities and the tribes inside them, by model, region or interest.',
+                      body: 'Try joining this sample group. In Community, find owners by model, location or interest.',
                     ),
                     _Slide(
                       controller: _pages,
@@ -112,7 +132,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       demo: const _EventDemo(),
                       title: 'Drive',
                       accent: 'together.',
-                      body: 'RSVP with your vehicle and battery level, and see if you can make the trip before you leave.',
+                      body: 'Tap RSVP to preview a group trip and see how much battery you might have on arrival.',
                     ),
                     _Slide(
                       controller: _pages,
@@ -120,32 +140,52 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       demo: const _RangeDemo(),
                       title: 'Know before',
                       accent: 'you go.',
-                      body: 'Compatible chargers, range checks and route planning for your own EV.',
+                      body: 'Drag the battery slider to see which round trips are in range for this sample EV.',
                     ),
                   ],
                 ),
               ),
-              _PageIndicator(controller: _pages, page: _page, count: _count),
+              Semantics(
+                liveRegion: true,
+                label: 'Demo ${_page + 1} of $_count',
+                child: _PageIndicator(
+                  controller: _pages,
+                  page: _page,
+                  count: _count,
+                ),
+              ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
-                child: Column(
-                  children: [
-                    AppButton(
-                      label: last ? 'Get started' : 'Next',
-                      icon: last ? null : 'arrow',
-                      expand: true,
-                      onTap: _next,
-                    ),
-                    const SizedBox(height: 4),
-                    AppButton(
-                      label: remote
-                          ? 'I already have an account'
-                          : 'Use a sample account',
-                      kind: AppButtonKind.ghost,
-                      small: true,
-                      onTap: () => _continue(signIn: true),
-                    ),
-                  ],
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  compact ? 8 : 20,
+                  24,
+                  compact ? 4 : 16,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 500),
+                  child: Column(
+                    children: [
+                      AppButton(
+                        label: last
+                            ? (widget.replay ? 'Done' : 'Get started')
+                            : 'Next',
+                        fitLabel: true,
+                        icon: last ? null : 'arrow',
+                        expand: true,
+                        onTap: _next,
+                      ),
+                      if (!widget.replay) ...[
+                        const SizedBox(height: 4),
+                        AppButton(
+                          label: remote ? 'Sign in' : 'Use a sample account',
+                          fitLabel: true,
+                          kind: AppButtonKind.ghost,
+                          small: true,
+                          onTap: () => _continue(signIn: true),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -223,54 +263,75 @@ class _Slide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            // The demo drifts a little slower than the page while swiping,
-            // which gives the slides depth. Reduced motion turns it off.
-            child: AnimatedBuilder(
-              animation: controller,
-              builder: (context, child) {
-                final page =
-                    controller.hasClients && controller.position.haveDimensions
-                    ? controller.page ?? index.toDouble()
-                    : index.toDouble();
-                final shift = AppMotion.reduced(context)
-                    ? 0.0
-                    : (page - index) * 70;
-                return Transform.translate(
-                  offset: Offset(shift, 0),
-                  child: child,
-                );
-              },
-              child: Center(
-                child: SingleChildScrollView(
-                  physics: const NeverScrollableScrollPhysics(),
-                  child: demo,
-                ),
+    final preview = AnimatedBuilder(
+      animation: controller,
+      builder: (context, child) {
+        final page = controller.hasClients && controller.position.haveDimensions
+            ? controller.page ?? index.toDouble()
+            : index.toDouble();
+        final shift = AppMotion.reduced(context) ? 0.0 : (page - index) * 70;
+        return Transform.translate(offset: Offset(shift, 0), child: child);
+      },
+      child: demo,
+    );
+    final copy = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          TextSpan(
+            text: '$title ',
+            children: [
+              TextSpan(
+                text: accent,
+                style: const TextStyle(color: AppColors.tealDeep),
               ),
+            ],
+            style: text.headlineLarge?.copyWith(fontSize: 32),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(body, style: text.bodyLarge?.copyWith(color: AppColors.inkSoft)),
+      ],
+    );
+    // Let the whole slide scroll when content grows. Page swipes and the
+    // battery slider still own their horizontal gestures.
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final wide = bounds.maxWidth >= 720 && bounds.maxHeight < 540;
+        return SingleChildScrollView(
+          key: PageStorageKey('demo-$index'),
+          child: Center(
+            child: Container(
+              constraints: BoxConstraints(
+                minHeight: bounds.maxHeight,
+                maxWidth: wide ? 940 : 548,
+              ),
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+              child: wide
+                  ? Row(
+                      children: [
+                        Expanded(child: preview),
+                        const SizedBox(width: 32),
+                        Expanded(child: copy),
+                      ],
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox.shrink(),
+                        preview,
+                        Padding(
+                          padding: const EdgeInsets.only(top: 22),
+                          child: copy,
+                        ),
+                      ],
+                    ),
             ),
           ),
-          Text.rich(
-            TextSpan(
-              text: '$title ',
-              children: [
-                TextSpan(
-                  text: accent,
-                  style: const TextStyle(color: AppColors.tealDeep),
-                ),
-              ],
-              style: text.headlineLarge?.copyWith(fontSize: 32),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(body, style: text.bodyLarge?.copyWith(color: AppColors.inkSoft)),
-          const SizedBox(height: 22),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -304,9 +365,14 @@ class _CommunityDemoState extends State<_CommunityDemo> {
                 children: [
                   AppIcon('flag', size: 16, color: AppColors.tealDeep),
                   SizedBox(width: 8),
-                  Text(
-                    'Weekend Convoy Tribe',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  Flexible(
+                    child: Text(
+                      'Weekend Convoy Tribe',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -318,7 +384,7 @@ class _CommunityDemoState extends State<_CommunityDemo> {
           child: AppCard(
             padding: const EdgeInsets.all(18),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
@@ -358,14 +424,26 @@ class _CommunityDemoState extends State<_CommunityDemo> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 8,
                   children: [
-                    for (final (i, n) in const ['RC', 'JD', 'CL', 'BT'].indexed)
-                      Align(
-                        widthFactor: 0.72,
-                        child: Avatar(n, size: 34, accent: i.isOdd),
-                      ),
-                    const Spacer(),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final (i, n) in const [
+                          'RC',
+                          'JD',
+                          'CL',
+                          'BT',
+                        ].indexed)
+                          Align(
+                            widthFactor: 0.72,
+                            child: Avatar(n, size: 34, accent: i.isOdd),
+                          ),
+                      ],
+                    ),
                     AppButton(
                       label: _joined ? 'Joined' : 'Join',
                       icon: _joined ? 'check' : 'add',
@@ -394,9 +472,14 @@ class _CommunityDemoState extends State<_CommunityDemo> {
                 children: [
                   AppIcon('vote', size: 16, color: AppColors.cyanDeep),
                   SizedBox(width: 8),
-                  Text(
-                    'Poll: where to in December?',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  Flexible(
+                    child: Text(
+                      'Poll: where to in December?',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -428,21 +511,29 @@ class _EventDemoState extends State<_EventDemo> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const Tag('Convoy', tone: Tone.teal),
-                const SizedBox(width: 8),
                 Text('Sat · 6:00 AM', style: text.bodySmall),
               ],
             ),
             const SizedBox(height: 10),
             Text('Tagaytay Weekend Run', style: text.titleLarge),
             const SizedBox(height: 14),
-            const RouteStrip(
-              from: 'BGC, Taguig',
-              to: 'Tagaytay',
-              via: 'Sta. Rosa',
-            ),
+            if (MediaQuery.textScalerOf(context).scale(14) > 19)
+              Text(
+                'BGC, Taguig to Tagaytay via Sta. Rosa',
+                style: text.bodyMedium,
+              )
+            else
+              const RouteStrip(
+                from: 'BGC, Taguig',
+                to: 'Tagaytay',
+                via: 'Sta. Rosa',
+              ),
             const SizedBox(height: 14),
             AppReveal(
               expanded: _going,
@@ -538,6 +629,7 @@ class _RangeDemoState extends State<_RangeDemo> {
                     destLng: place.lng,
                   );
                   return Container(
+                    width: double.infinity,
                     margin: const EdgeInsets.only(top: 8),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -551,21 +643,27 @@ class _RangeDemoState extends State<_RangeDemo> {
                       children: [
                         Expanded(
                           child: Text(
-                            '${place.name.split(',').first} and back · ${km(check.roadKm * 2)}',
+                            '${place.name.split(',').first}\n${km(check.roadKm * 2)} round trip',
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
-                        AppValueTransition(
-                          value: check.passes,
-                          duration: AppMotion.fast,
-                          alignment: Alignment.centerRight,
-                          child: Tag(
-                            check.passes ? 'In range' : 'Needs a charge',
-                            tone: check.passes ? Tone.success : Tone.danger,
-                            icon: check.passes ? 'check' : 'charging',
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: AppValueTransition(
+                              value: check.passes,
+                              duration: AppMotion.fast,
+                              alignment: Alignment.centerRight,
+                              child: Tag(
+                                check.passes ? 'In range' : 'Needs a charge',
+                                tone: check.passes ? Tone.success : Tone.danger,
+                                icon: check.passes ? 'check' : 'charging',
+                              ),
+                            ),
                           ),
                         ),
                       ],

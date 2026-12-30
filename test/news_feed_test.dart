@@ -49,7 +49,7 @@ Future<void> showFeed(WidgetTester tester, {double scale = 1}) async {
           bottomNavigationBar: AppTabBar(
             tabs: const [
               AppTab('route', 'Route'),
-              AppTab('home', 'Home', prominent: true),
+              AppTab('home', 'Home'),
               AppTab('profile', 'Profile'),
             ],
             index: 1,

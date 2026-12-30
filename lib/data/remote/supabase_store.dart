@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -5,7 +6,10 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../forum.dart';
+import '../group_chat.dart';
 import '../models.dart';
+import '../petition.dart';
 import 'remote_store.dart';
 import 'row_mapping.dart';
 
@@ -223,6 +227,433 @@ class SupabaseStore implements RemoteStore {
   });
 
   @override
+  Future<PetitionPage> loadPetitions(
+    String communityId, {
+    int? target,
+    int? beforeId,
+  }) => _guard(() async {
+    final row = await _client.rpc(
+      'group_petitions',
+      params: {'cid': communityId, 'target': target, 'before_id': beforeId},
+    );
+    return petitionPageFromRow(row as Row);
+  });
+
+  @override
+  Future<int> changePetition(
+    String communityId,
+    PetitionAction action, {
+    int? target,
+    int? expected,
+    required Row details,
+  }) => _guard(() async {
+    final id = await _client.rpc(
+      'change_petition',
+      params: {
+        'cid': communityId,
+        'action': action.name,
+        'target': target,
+        'expected': expected,
+        'details': details,
+      },
+    );
+    return id as int;
+  });
+
+  @override
+  Future<List<PublicPetition>> publicPetitions({
+    int? target,
+    int? beforeId,
+    String search = '',
+  }) => _guard(() async {
+    final rows = await _client.rpc(
+      'community_petitions',
+      params: {'target': target, 'before_id': beforeId, 'term': search},
+    );
+    return (rows as List).cast<Row>().map(publicPetitionFromRow).toList();
+  });
+
+  @override
+  Future<int> changePublicPetition(
+    PublicPetitionAction action,
+    int target, {
+    String? communityId,
+    int? expected,
+    String? outcome,
+  }) => _guard(() async {
+    final id = await _client.rpc(
+      'change_public_petition',
+      params: {
+        'target': target,
+        'action': action.name,
+        'cid': communityId,
+        'expected': expected,
+        'outcome': outcome,
+      },
+    );
+    return id as int;
+  });
+
+  @override
+  Future<List<ForumPost>> loadForumPosts(
+    ForumFilter filter, {
+    ForumPost? before,
+  }) => _guard(() async {
+    final rows = await _client.rpc(
+      'forum_feed_with_feedback',
+      params: {
+        'search_text': filter.search,
+        'topic': ?filter.category?.name,
+        'unanswered': filter.unanswered,
+        'before_time': ?before?.createdAt.toUtc().toIso8601String(),
+        'before_id': ?before?.id,
+      },
+    ) as List;
+    return rows.cast<Row>().map(forumPostFromRow).toList();
+  });
+
+  @override
+  Future<ForumThread?> loadForumThread(String id, {Reply? before}) =>
+      _guard(() async {
+        final row = await _client.rpc(
+          'forum_thread_with_feedback',
+          params: {
+            'target': id,
+            'before_time': ?before?.createdAt.toUtc().toIso8601String(),
+            'before_id': ?before?.id,
+          },
+        );
+        return row == null ? null : forumThreadFromRow(row as Row);
+      });
+
+  @override
+  Future<ForumPost> publishForumPost({
+    required String title,
+    required String body,
+    required ForumCategory category,
+    required bool isQuestion,
+  }) => _guard(() async {
+    final row = await _client
+        .from('forum_posts')
+        .insert({
+          'title': title,
+          'body': body,
+          'category': category.name,
+          'is_question': isQuestion,
+        })
+        .select()
+        .single();
+    return forumPostFromRow(row);
+  });
+
+  @override
+  Future<ForumReply> publishForumReply(String postId, String body) =>
+      _guard(() async {
+        final row = await _client
+            .from('forum_replies')
+            .insert({'post_id': postId, 'body': body})
+            .select()
+            .single();
+        return forumReplyFromRow(row);
+      });
+
+  @override
+  Future<ForumFeedback> rateForum(
+    ForumContribution item,
+    ForumRating rating,
+    bool selected,
+  ) => _guard(() async {
+    final row = await _client.rpc(
+      'set_forum_rating',
+      params: {
+        'kind': item.kind,
+        'target': item.id,
+        'signal': rating.name,
+        'selected': selected,
+      },
+    );
+    return forumFeedbackFromRow(row as Row);
+  });
+
+  @override
+  Future<bool> reportForum(ForumContribution item, String reason) => _guard(
+    () async => await _client.rpc(
+      'report_forum_content',
+      params: {'kind': item.kind, 'target': item.id, 'complaint': reason},
+    ) as bool,
+  );
+
+  @override
+  Future<String?> forumReportBody(ContentReport report) => _guard(() async {
+    final table = report.contentType == 'forum_post'
+        ? 'forum_posts'
+        : 'forum_replies';
+    final row = await _client
+        .from(table)
+        .select('body')
+        .eq('id', report.contentId)
+        .maybeSingle();
+    return row?['body'] as String?;
+  });
+
+  @override
+  Future<void> reviewForumReport(String reportId, {required bool remove}) =>
+      _guard(() async {
+        await _client.rpc(
+          'review_forum_report',
+          params: {'rid': reportId, 'remove_content': remove},
+        );
+      });
+
+  int _chatChannelId = 0;
+
+  @override
+  Stream<GroupChatChange> watchGroupChats({String? communityId}) {
+    final viewer = userId;
+    if (viewer == null) return const Stream.empty();
+    final channel = _client.channel(
+      'group-chats-${++_chatChannelId}',
+      opts: const RealtimeChannelConfig(replicationReady: true),
+    );
+    final controller = StreamController<GroupChatChange>();
+    void signal(GroupChatChange event) {
+      if (controller.hasListener && viewer == userId) controller.add(event);
+    }
+
+    controller.onListen = () {
+      channel
+        ..onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'group_chat_access_changes',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: viewer,
+          ),
+          callback: (event) {
+            if (event.newRecord['user_id'] == viewer) {
+              signal(GroupChatChange.access);
+            }
+          },
+        )
+        ..onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'group_chat_activity',
+          filter: communityId == null
+              ? null
+              : PostgresChangeFilter(
+                  type: PostgresChangeFilterType.eq,
+                  column: 'community_id',
+                  value: communityId,
+                ),
+          callback: (event) {
+            final id = event.newRecord['community_id'];
+            if (id == null || communityId != null && communityId != id) return;
+            signal(
+              event.newRecord['reload_history'] == true
+                  ? GroupChatChange.history
+                  : GroupChatChange.message,
+            );
+          },
+        )
+        // A successful channel join can precede replication setup. Catch
+        // up only once Postgres Changes is actually ready to send events.
+        ..onSystemEvents((payload) {
+          if (payload is Map &&
+              payload['status'] == 'ok' &&
+              (payload['extension'] == 'postgres_changes' ||
+                  payload['extension'] == 'system')) {
+            signal(GroupChatChange.connected);
+          }
+        })
+        ..subscribe((status, _) {
+          if (status != RealtimeSubscribeStatus.subscribed) {
+            signal(GroupChatChange.offline);
+          }
+        });
+    };
+    controller.onCancel = () async {
+      await _client.removeChannel(channel);
+    };
+    return controller.stream;
+  }
+
+  @override
+  Future<DateTime?> groupChatJoinedAt(String communityId) => _guard(() async {
+    final joined = await _client.rpc(
+      'group_chat_joined_at',
+      params: {'cid': communityId},
+    );
+    return joined == null ? null : DateTime.parse(joined as String).toLocal();
+  });
+
+  @override
+  Future<List<GroupChatAlert>> loadGroupChatAlerts() => _guard(() async {
+    final rows = await _client.rpc('group_chat_alerts') as List;
+    return rows.cast<Row>().map(groupChatAlertFromRow).toList();
+  });
+
+  @override
+  Future<bool> groupChatMuted(String communityId) => _guard(() async {
+    final row = await _client
+        .from('group_chat_preferences')
+        .select('muted')
+        .eq('community_id', communityId)
+        .maybeSingle();
+    return row?['muted'] as bool? ?? false;
+  });
+
+  @override
+  Future<bool> reportGroupChatMessage(
+    String communityId,
+    int messageId,
+    String reason,
+  ) => _guard(
+    () async => await _client.rpc(
+      'report_group_chat_message',
+      params: {'cid': communityId, 'mid': messageId, 'complaint': reason},
+    ) as bool,
+  );
+
+  @override
+  Future<List<GroupChatReport>> loadGroupChatReports(
+    String communityId, {
+    int? beforeId,
+  }) => _guard(() async {
+    final rows = await _client.rpc(
+      'group_chat_reports',
+      params: {'cid': communityId, 'before_id': ?beforeId},
+    ) as List;
+    return rows.cast<Row>().map(groupChatReportFromRow).toList();
+  });
+
+  @override
+  Future<void> dismissGroupChatReport(String communityId, int reportId) =>
+      _guard(() async {
+        await _client.rpc(
+          'dismiss_group_chat_report',
+          params: {'cid': communityId, 'rid': reportId},
+        );
+      });
+
+  @override
+  Future<List<GroupChatSummary>> loadGroupChatInbox() => _guard(() async {
+    final account = userId;
+    final entries = <GroupChatSummary>[];
+    for (var from = 0; ; from += _page) {
+      if (account == null || userId != account) {
+        throw RemoteException('Account changed.');
+      }
+      final rows = await _client
+          .rpc('group_chat_inbox')
+          .order('community_id')
+          .range(from, from + _page - 1);
+      for (final row in rows as List) {
+        entries.add(groupChatSummaryFromRow(row as Row));
+      }
+      if (rows.length < _page) return entries;
+    }
+  });
+
+  @override
+  Future<List<GroupChatMessage>> loadGroupChatMessages(
+    String communityId, {
+    int? beforeId,
+  }) => _guard(() async {
+    var query = _client
+        .from('group_chat_messages')
+        .select()
+        .eq('community_id', communityId);
+    if (beforeId != null) query = query.lt('id', beforeId);
+    final page = await query
+        .order('id', ascending: false)
+        .limit(GroupChatMessage.pageSize);
+    return page.map(groupChatMessageFromRow).toList();
+  });
+
+  @override
+  Future<GroupChatMessage> sendGroupChatMessage(
+    String communityId,
+    String body,
+  ) => _guard(() async {
+    final row = await _client
+        .rpc(
+          'send_group_chat_message',
+          params: {'cid': communityId, 'message_body': body},
+        )
+        .single();
+    return groupChatMessageFromRow(row);
+  });
+
+  @override
+  Future<void> uploadChatImage(String path, Uint8List bytes) =>
+      _guard(() async {
+        await _client.storage
+            .from(_chatBucket)
+            .uploadBinary(
+              path,
+              bytes,
+              fileOptions: const FileOptions(
+                contentType: 'image/png',
+                cacheControl: '0',
+              ),
+            );
+      });
+
+  static const _chatBucket = 'group-chat-images';
+
+  @override
+  Future<Uint8List> downloadChatImage(String path) =>
+      _guard(() => _client.storage.from(_chatBucket).download(path));
+
+  @override
+  Future<void> discardChatImage(String path) => _guard(() async {
+    await _client.storage.from(_chatBucket).remove([path]);
+  });
+
+  @override
+  Future<GroupChatMessage> sendChatImage(
+    String communityId,
+    String imageId,
+    String caption,
+  ) => _guard(() async {
+    final row = await _client
+        .rpc(
+          'send_group_chat_image',
+          params: {'cid': communityId, 'photo': imageId, 'caption': caption},
+        )
+        .single();
+    return groupChatMessageFromRow(row);
+  });
+
+  @override
+  Future<void> updateGroupChatPreferences(
+    String communityId, {
+    int? readThrough,
+    bool? muted,
+  }) => _guard(() async {
+    await _client.rpc(
+      'update_group_chat_preferences',
+      params: {
+        'cid': communityId,
+        'read_through': ?readThrough,
+        'mute': ?muted,
+      },
+    );
+  });
+
+  @override
+  Future<void> removeGroupChatMessage(String communityId, int messageId) =>
+      _guard(() async {
+        await _client.rpc(
+          'remove_group_chat_message',
+          params: {'cid': communityId, 'message_id': messageId},
+        );
+      });
+
+  @override
   Future<Map<String, List<Map<String, dynamic>>>> loadStationActivity({
     required DateTime reportsSince,
   }) => _guard(() async {
@@ -259,11 +690,31 @@ class SupabaseStore implements RemoteStore {
     String table,
     Map<String, dynamic> values,
     Map<String, Object> match,
-  ) => _guard(() => _client.from(table).update(values).match(match));
+  ) => _guard(
+    () => _mutate(table, _client.from(table).update(values).match(match)),
+  );
 
   @override
   Future<void> delete(String table, Map<String, Object> match) =>
-      _guard(() => _client.from(table).delete().match(match));
+      _guard(() => _mutate(table, _client.from(table).delete().match(match)));
+
+  // PostgREST may successfully affect zero rows when access was revoked or
+  // another reviewer already decided the request. Never confirm that change.
+  Future<void> _mutate(
+    String table,
+    PostgrestFilterBuilder<dynamic> query,
+  ) async {
+    if (table == 'community_members' ||
+        table == 'join_requests' ||
+        table == 'communities') {
+      final result = await query.count(CountOption.exact);
+      if (result.count != 1) {
+        throw RemoteException('Group access changed. Refresh and try again.');
+      }
+    } else {
+      await query;
+    }
+  }
 
   /// Turns Supabase errors into [RemoteException]s with a plain message.
   Future<T> _guard<T>(Future<T> Function() action) async {

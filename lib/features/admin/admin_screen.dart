@@ -4,12 +4,14 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/basics.dart';
+import '../../core/widgets/glass.dart';
 import '../../core/widgets/overlays.dart';
 import '../../data/models.dart';
+import '../../data/remote/remote_store.dart';
 import '../../state/app_state.dart';
 import '../shared/shared_widgets.dart';
 
-/// M5: platform administrator console. Approves communities and providers,
+/// Profile-only administrator console. Approves communities and providers,
 /// verifies owners, makes final moderation decisions, and shows the
 /// reference data and the audit log.
 class AdminScreen extends StatefulWidget {
@@ -21,6 +23,7 @@ class AdminScreen extends StatefulWidget {
 
 class _AdminScreenState extends State<AdminScreen> {
   int _tab = 0;
+  bool _revoked = false;
 
   static const _tabs = [
     'Approvals',
@@ -33,11 +36,30 @@ class _AdminScreenState extends State<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    if (!state.isAdmin) return const SizedBox.shrink();
+    if (!state.isAdmin || _revoked) {
+      // Hide privileged data immediately, then dismiss any review sheet and
+      // the console itself if this account lost its role during a refresh.
+      final route = ModalRoute.of(context);
+      if (!_revoked && route != null && !route.isFirst) {
+        _revoked = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !route.isActive) return;
+          final navigator = Navigator.of(context);
+          navigator.popUntil((page) => page == route);
+          navigator.removeRoute(route);
+        });
+      }
+      return const SizedBox.shrink();
+    }
+    return Scaffold(body: AppBackdrop(child: _console(context, state)));
+  }
+
+  Widget _console(BuildContext context, AppState state) {
     final approvals =
         state.pendingCommunities.length + state.pendingProviders.length;
     return TabPage(
-      title: 'Admin',
+      title: 'Admin tools',
+      onBack: Navigator.canPop(context) ? () => Navigator.pop(context) : null,
       children: [
         Row(
           children: [
@@ -342,7 +364,7 @@ class _Moderation extends StatelessWidget {
           const EmptyState(
             icon: 'flag',
             title: 'Moderation queue is clear',
-            message: 'Flagged reviews and reports escalated by community officers appear here.',
+            message: 'Forum reports, flagged reviews and group escalations appear here.',
           ),
         for (final r in list)
           Padding(
@@ -351,7 +373,11 @@ class _Moderation extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Tag(r.contentType, tone: Tone.neutral),
+                  Tag(switch (r.contentType) {
+                    'forum_post' => 'Forum post',
+                    'forum_reply' => 'Forum reply',
+                    _ => r.contentType,
+                  }, tone: Tone.neutral),
                   const SizedBox(height: 8),
                   Text(r.contentTitle, style: text.titleSmall),
                   const SizedBox(height: 4),
@@ -359,18 +385,44 @@ class _Moderation extends StatelessWidget {
                     'Reason: ${r.reason} · reported by ${state.userName(r.reporterId)} · ${timeAgo(r.createdAt)}',
                     style: text.bodySmall,
                   ),
-                  _Decision(
-                    approveLabel: 'Remove content',
-                    declineLabel: 'Dismiss report',
-                    onApprove: () {
-                      state.decideReport(r, ReportStatus.removed);
-                      showToast(context, 'Content removed.');
-                    },
-                    onDecline: () {
-                      state.decideReport(r, ReportStatus.dismissed);
-                      showToast(context, 'Report dismissed.', success: false);
-                    },
-                  ),
+                  if (r.isForum)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: AppButton(
+                        label: r.contentType == 'forum_post'
+                            ? 'Review post'
+                            : 'Review reply',
+                        small: true,
+                        onTap: () async {
+                          final decision = await showAppSheet<bool>(
+                            context,
+                            title: 'Review report',
+                            builder: (_) => _ForumReview(report: r),
+                          );
+                          if (context.mounted && decision != null) {
+                            showToast(
+                              context,
+                              decision
+                                  ? 'Content removed.'
+                                  : 'Report dismissed.',
+                            );
+                          }
+                        },
+                      ),
+                    )
+                  else
+                    _Decision(
+                      approveLabel: 'Remove content',
+                      declineLabel: 'Dismiss report',
+                      onApprove: () {
+                        state.decideReport(r, ReportStatus.removed);
+                        showToast(context, 'Content removed.');
+                      },
+                      onDecline: () {
+                        state.decideReport(r, ReportStatus.dismissed);
+                        showToast(context, 'Report dismissed.', success: false);
+                      },
+                    ),
                 ],
               ),
             ),
@@ -381,6 +433,124 @@ class _Moderation extends StatelessWidget {
             InfoRow('check', '${r.status.label}: ${r.contentTitle}'),
         ],
       ],
+    );
+  }
+}
+
+/// Load only the contribution under review. In particular a reported reply
+/// may be much older than the first page of its thread.
+class _ForumReview extends StatefulWidget {
+  const _ForumReview({required this.report});
+  final ContentReport report;
+
+  @override
+  State<_ForumReview> createState() => _ForumReviewState();
+}
+
+class _ForumReviewState extends State<_ForumReview> {
+  late final _forums = context.read<AppState>().forums;
+  late Future<String?> _body = _forums.reportBody(widget.report);
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _decide(bool remove) async {
+    if (_busy || !_forums.canReview(widget.report)) return;
+    if (remove) {
+      final confirmed = await confirmAction(
+        context,
+        title: 'Remove content?',
+        message: widget.report.contentType == 'forum_post'
+            ? 'This removes the post and all its replies for everyone.'
+            : 'This removes the reply for everyone.',
+        confirmLabel: 'Remove',
+        danger: true,
+      );
+      if (!mounted || !confirmed || !_forums.canReview(widget.report)) return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await _forums.review(widget.report, remove: remove);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(remove);
+      }
+    } on RemoteException catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppState>();
+    if (!app.isAdmin || !_forums.canReview(widget.report)) {
+      return _busy && app.isAdmin
+          ? const AppLoadingIndicator(label: 'Updating reports…')
+          : const NoticeBox('This report is no longer available.');
+    }
+    return FutureBuilder<String?>(
+      future: _body,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return TextButton(
+            onPressed: () {
+              final next = _forums.reportBody(widget.report);
+              setState(() {
+                _body = next;
+              });
+            },
+            child: const Text('Couldn’t load content. Retry'),
+          );
+        }
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const AppLoadingIndicator(label: 'Loading content…');
+        }
+        if (snapshot.data == null) {
+          return const NoticeBox('This content is no longer available.');
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Tag(widget.report.reason, tone: Tone.neutral),
+            const SizedBox(height: 8),
+            Text(
+              widget.report.contentTitle,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(snapshot.data!),
+            const SizedBox(height: 16),
+            if (_error != null) NoticeBox(_error!, tone: Tone.danger),
+            if (_busy)
+              const AppLoadingIndicator(label: 'Saving decision…')
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  AppButton(
+                    label: 'Dismiss report',
+                    small: true,
+                    kind: AppButtonKind.soft,
+                    onTap: () => _decide(false),
+                  ),
+                  AppButton(
+                    label: 'Remove content',
+                    small: true,
+                    kind: AppButtonKind.danger,
+                    onTap: () => _decide(true),
+                  ),
+                ],
+              ),
+          ],
+        );
+      },
     );
   }
 }

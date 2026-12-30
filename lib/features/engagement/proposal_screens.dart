@@ -10,6 +10,38 @@ import '../../data/models.dart';
 import '../../domain/community_rules.dart';
 import '../../state/app_state.dart';
 
+/// Quorum is the required number of ballots, independent of the winner.
+class QuorumProgress extends StatelessWidget {
+  const QuorumProgress({super.key, required this.tally, required this.quorum});
+  final Tally tally;
+  final int quorum;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = quorum <= 0
+        ? 1.0
+        : (tally.totalVotes / quorum).clamp(0.0, 1.0);
+    final reduced = AppMotion.reduced(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey(reduced),
+        tween: Tween(end: progress),
+        duration: AppMotion.of(context, AppMotion.standard),
+        curve: AppMotion.move,
+        builder: (_, value, _) => LinearProgressIndicator(
+          value: value,
+          semanticsLabel: 'Votes toward quorum',
+          semanticsValue: '${(progress * 100).round()}%',
+          minHeight: 7,
+          backgroundColor: AppColors.cyanSoft,
+          color: tally.quorumMet ? AppColors.success : AppColors.cyan,
+        ),
+      ),
+    );
+  }
+}
+
 /// M2: vote on a proposal or poll and see the visible results.
 class ProposalDetailScreen extends StatefulWidget {
   const ProposalDetailScreen({super.key, required this.proposalId});
@@ -23,6 +55,7 @@ class ProposalDetailScreen extends StatefulWidget {
 class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
   /// Options chosen so far, in order of preference for ranked choice.
   List<int>? _choice;
+  bool _saving = false;
 
   @override
   Widget build(BuildContext context) {
@@ -56,11 +89,21 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
           ? AppButton(
               label: saved == null ? 'Submit vote' : 'Change vote',
               expand: true,
-              onTap: complete && changed
-                  ? () {
-                      state.castVote(p, choice);
-                      setState(() => _choice = null);
-                      showToast(context, 'Your vote is recorded.');
+              busy: _saving,
+              onTap: complete && changed && !_saving
+                  ? () async {
+                      setState(() => _saving = true);
+                      final confirmed = await state.castVote(p, choice);
+                      if (!context.mounted) return;
+                      setState(() {
+                        _saving = false;
+                        if (confirmed && identical(_choice, choice)) {
+                          _choice = null;
+                        }
+                      });
+                      if (confirmed) {
+                        showToast(context, 'Your vote is recorded.');
+                      }
                     }
                   : null,
             )
@@ -70,11 +113,16 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
           spacing: 6,
           runSpacing: 6,
           children: [
-            Tag(
-              open ? 'Open' : 'Closed',
-              tone: open ? Tone.success : Tone.neutral,
+            AppValueTransition(
+              value: open,
+              child: Tag(
+                open ? 'Open' : 'Closed',
+                tone: open ? Tone.success : Tone.neutral,
+              ),
             ),
             Tag(p.ranked ? 'Ranked choice' : 'Single choice'),
+            if (saved != null && !_saving)
+              const Tag('You voted', tone: Tone.teal, icon: 'check'),
           ],
         ),
         const SizedBox(height: 10),
@@ -149,6 +197,8 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
                 accentIndex: tally.winner,
               ),
               const SizedBox(height: 10),
+              QuorumProgress(tally: tally, quorum: p.quorum),
+              const SizedBox(height: 6),
               Text(
                 [
                   '${plural(tally.totalVotes, 'vote')} of ${p.quorum} for quorum',
@@ -157,9 +207,16 @@ class _ProposalDetailScreenState extends State<ProposalDetailScreen> {
                 style: text.bodySmall,
               ),
               const SizedBox(height: 10),
-              Text(
-                _resultLine(p, tally),
-                style: const TextStyle(fontWeight: FontWeight.w600),
+              Semantics(
+                liveRegion: true,
+                child: AppValueTransition(
+                  value: _resultLine(p, tally),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _resultLine(p, tally),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
               ),
             ],
           ),

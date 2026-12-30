@@ -76,41 +76,54 @@ class _ConcernCardState extends State<ConcernCard> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Pressable(
-                  onTap: canSupport ? () => state.toggleSupport(k) : null,
-                  label: mine ? 'Withdraw support' : 'Support this concern',
-                  child: AnimatedContainer(
-                    duration: AppMotion.of(context, AppMotion.fast),
-                    curve: AppMotion.move,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: mine ? AppColors.teal : AppColors.tealSoft,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Column(
-                      children: [
-                        AppValueTransition(
-                          value: k.supporters.length,
-                          child: Text(
-                            '+${k.supporters.length}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: mine ? AppColors.navy : AppColors.tealDeep,
+                Semantics(
+                  liveRegion: true,
+                  selected: mine,
+                  value: plural(k.supporters.length, 'supporter'),
+                  child: Pressable(
+                    onTap: canSupport ? () => state.toggleSupport(k) : null,
+                    label: mine ? 'Withdraw support' : 'Support this concern',
+                    child: AnimatedContainer(
+                      duration: AppMotion.of(context, AppMotion.fast),
+                      curve: AppMotion.move,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: mine ? AppColors.teal : AppColors.tealSoft,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        children: [
+                          AppValueTransition(
+                            value: k.supporters.length,
+                            child: Text(
+                              '+${k.supporters.length}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: mine
+                                    ? AppColors.navy
+                                    : AppColors.tealDeep,
+                              ),
                             ),
                           ),
-                        ),
-                        Text(
-                          mine ? 'Supported' : 'Support',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: mine ? AppColors.navy : AppColors.tealDeep,
+                          AppValueTransition(
+                            value: mine,
+                            duration: AppMotion.fast,
+                            child: Text(
+                              mine ? 'Supported' : 'Support',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: mine
+                                    ? AppColors.navy
+                                    : AppColors.tealDeep,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -164,19 +177,23 @@ class _ConcernCardState extends State<ConcernCard> {
                       ),
                     const SizedBox(height: 10),
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         if (station != null)
-                          AppButton(
-                            label: station.name,
-                            icon: 'charging',
-                            kind: AppButtonKind.soft,
-                            small: true,
-                            onTap: () => pushScreen(
-                              context,
-                              StationDetailScreen(stationId: station.id),
+                          Flexible(
+                            child: AppButton(
+                              label: station.name,
+                              fitLabel: true,
+                              icon: 'charging',
+                              kind: AppButtonKind.soft,
+                              small: true,
+                              onTap: () => pushScreen(
+                                context,
+                                StationDetailScreen(stationId: station.id),
+                              ),
                             ),
                           ),
-                        const Spacer(),
+                        if (station == null) const Spacer(),
                         Pressable(
                           label: 'Report this concern',
                           onTap: () => showReportSheet(

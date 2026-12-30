@@ -8,6 +8,8 @@ import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
+import '../admin/admin_screen.dart';
+import '../auth/getting_started_screen.dart';
 import '../home/notifications_screen.dart';
 import '../shared/shared_widgets.dart';
 import 'profile_settings_screens.dart';
@@ -15,7 +17,9 @@ import 'profile_settings_screens.dart';
 /// Profile: who the user is, then everything they can customize, grouped
 /// into a short menu. Each row opens its own screen.
 class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.onBack});
+
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +32,7 @@ class ProfileScreen extends StatelessWidget {
 
     return TabPage(
       title: 'Profile',
+      onBack: onBack,
       actions: [
         IconSquare(
           icon: 'notifications',
@@ -74,6 +79,14 @@ class ProfileScreen extends StatelessWidget {
               title: 'Edit profile',
               onTap: () => pushScreen(context, const EditProfileScreen()),
             ),
+            if (state.isAdmin)
+              _MenuRow(
+                icon: 'shield',
+                title: 'Admin tools',
+                onTap: () {
+                  if (state.isAdmin) pushScreen(context, const AdminScreen());
+                },
+              ),
             if (showMemberTools)
               _MenuRow(
                 icon: 'car',
@@ -116,6 +129,11 @@ class ProfileScreen extends StatelessWidget {
               icon: 'shield',
               title: 'Password and security',
               onTap: () => pushScreen(context, const ChangePasswordScreen()),
+            ),
+            _MenuRow(
+              icon: 'info',
+              title: 'Getting started',
+              onTap: () => pushScreen(context, const GettingStartedScreen()),
             ),
           ],
         ),

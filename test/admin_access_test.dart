@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:evyahe/core/widgets/app_tab_bar.dart';
+import 'package:evyahe/core/widgets/basics.dart';
 import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/remote/remote_store.dart';
 import 'package:evyahe/data/remote/row_mapping.dart';
@@ -148,7 +149,11 @@ void main() {
         await tester.pumpAndSettle();
         final bar = tester.widget<AppTabBar>(find.byType(AppTabBar));
         expect(bar.tabs.map((t) => t.label), isNot(contains('Admin')));
-        expect(bar.tabs[bar.index].label, 'Home');
+        expect(bar.tabs[bar.index].label, 'Community');
+        await tester.tap(find.bySemanticsLabel('Profile').hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('Edit profile').hitTestable(), findsOneWidget);
+        expect(find.text('Admin tools', skipOffstage: false), findsNothing);
         expect(find.byType(AdminScreen, skipOffstage: false), findsNothing);
         await tester.pumpWidget(_app(state, const AdminScreen()));
         await tester.pumpAndSettle();
@@ -220,7 +225,25 @@ void main() {
       state.users.last.verification = VerificationStatus.pending;
       await tester.pumpWidget(_app(state, const AppShell()));
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Admin').hitTestable());
+      expect(find.bySemanticsLabel('Admin'), findsNothing);
+      expect(find.byType(AdminScreen, skipOffstage: false), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Profile').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Admin tools').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminScreen), findsOneWidget);
+      final back = find.byWidgetPredicate(
+        (w) => w is IconSquare && w.label == 'Back',
+      );
+      expect(
+        Navigator.canPop(tester.element(find.byType(AdminScreen))),
+        isTrue,
+      );
+      expect(back, findsOneWidget);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit profile').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Admin tools').hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('Audit log'), findsOneWidget);
       await tester.tap(find.text('Verifications'));
@@ -235,18 +258,18 @@ void main() {
       expect(store.writes.map((w) => w.$2), ['profiles', 'audit_log']);
       store.role = PlatformRole.member;
       await state.refresh();
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(state.isAdmin, isFalse);
+      expect(find.text('Admin tools', skipOffstage: false), findsNothing);
       expect(find.byType(AdminScreen, skipOffstage: false), findsNothing);
       expect(find.bySemanticsLabel('Admin'), findsNothing);
       final bar = tester.widget<AppTabBar>(find.byType(AppTabBar));
-      expect(bar.tabs[bar.index].label, 'Home');
+      expect(bar.tabs[bar.index].label, 'Community');
       expect(bar.tabs.map((t) => t.label), [
-        'Community',
         'Route',
-        'Home',
-        'Services',
-        'Profile',
+        'Marketplace',
+        'Community',
+        'Analytics',
       ]);
       expect(state.audit, isEmpty);
       await tester.pumpAndSettle();

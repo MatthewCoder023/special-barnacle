@@ -7,7 +7,10 @@ import '../core/config/mapbox_config.dart';
 import '../core/location/device_location.dart';
 import '../core/utils/format.dart';
 import '../data/battery_readings.dart';
+import '../data/forum.dart';
+import '../data/group_chat.dart';
 import '../data/models.dart';
+import '../data/petition.dart';
 import '../data/remote/remote_store.dart';
 import '../data/remote/row_mapping.dart';
 import '../data/seed_data.dart';
@@ -19,6 +22,11 @@ import '../domain/trip_plan.dart';
 import 'background_navigation.dart';
 import 'navigation_session.dart';
 import 'navigation_voice.dart';
+
+part 'forums.dart';
+part 'group_chats.dart';
+part 'petitions.dart';
+part 'public_petitions.dart';
 
 /// Single source of app data and actions.
 ///
@@ -88,8 +96,20 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   /// The backend, or null when running on sample data.
   final RemoteStore? remote;
+  late final GroupChats groupChats = GroupChats._(this);
+  late final Forums forums = Forums._(this);
+  late final Petitions petitions = Petitions._(this);
   StreamSubscription<void>? _authChanges;
   int _sessionRevision = 0;
+
+  /// Changes even when sign-out and a fresh sign-in by the same user happen
+  /// before the next frame. Ordinary data and token refreshes keep this value.
+  int get sessionRevision => _sessionRevision;
+
+  bool _sameSession(int revision, String userId) =>
+      revision == _sessionRevision &&
+      currentUser?.id == userId &&
+      sessionRole != null;
 
   /// Vehicle models a user can choose for their profile.
   final List<Vehicle> vehicleCatalog;
@@ -636,6 +656,9 @@ class AppState extends ChangeNotifier implements NavigationSource {
   @override
   void dispose() {
     _sessionRevision++;
+    groupChats._dispose();
+    forums._disposed = true;
+    petitions._disposed = true;
     _authChanges?.cancel();
     _clearVehicleUpdates();
     _stopLocation();
@@ -739,6 +762,11 @@ class AppState extends ChangeNotifier implements NavigationSource {
   /// Reloads every record the signed-in user may see. Calls made while a
   /// reload is running share it instead of starting another.
   Future<void> refresh() {
+    // A manual refresh can race the Auth stream during account changes.
+    final previous = currentUser?.id ?? _loadingUserId;
+    if (isRemote && previous != null && previous != remote!.userId) {
+      _clearSession();
+    }
     final revision = _sessionRevision;
     return _refreshing ??= _reload(revision).whenComplete(() {
       if (revision == _sessionRevision) _refreshing = null;
@@ -750,6 +778,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     final userId = store?.userId;
     if (store == null || userId == null) return;
     _loadingUserId = userId;
+    if (currentUser == null) syncError = null;
     loading = true;
     notifyListeners();
     try {
@@ -758,6 +787,10 @@ class AppState extends ChangeNotifier implements NavigationSource {
       // Restore before publishing the profile so the first route uses the
       // driver's reading even after cold start or an account refresh.
       final user = snap.users.where((u) => u.id == userId).firstOrNull;
+      if (user == null) {
+        _clearSession(error: 'Your profile was not found.');
+        return;
+      }
       final key = batteryKey(user);
       if (key != null) await _batteries.restore(key, now);
       if (revision != _sessionRevision || store.userId != userId) return;
@@ -779,15 +812,20 @@ class AppState extends ChangeNotifier implements NavigationSource {
       fill(providers, snap.providers);
       fill<AuditEntry>(
         _audit,
-        user?.role == PlatformRole.admin ? snap.audit : const [],
+        user.role == PlatformRole.admin ? snap.audit : const [],
       );
       fill(referenceData, snap.referenceData);
       fill(notifications, snap.notifications);
       fill(news, snap.news);
-      if (currentUser?.id != user?.id) _clearVehicleUpdates();
+      // A refresh can race dismissal. Only a fresh session should decide
+      // whether to show setup, never a refresh during a trip or profile edit.
+      final previous = currentUser;
+      if (previous != null && previous.id == user.id) {
+        user.showGettingStarted = previous.showGettingStarted;
+      }
+      if (currentUser?.id != user.id) _clearVehicleUpdates();
       if (_pilot != null && _pilot!.key != key) _closePilot();
       _currentUser = user;
-      if (currentUser == null) syncError = 'Your profile was not found.';
     } on RemoteException catch (e) {
       if (revision == _sessionRevision) syncError = e.message;
     } finally {
@@ -816,7 +854,9 @@ class AppState extends ChangeNotifier implements NavigationSource {
   /// full reload still reports errors.
   Future<void> refreshStationActivity() async {
     final store = remote;
-    if (store == null || store.userId == null || loading) return;
+    if (store == null || sessionRole == null || loading) return;
+    final revision = _sessionRevision;
+    final viewer = me.id;
     DateTime? newest;
     for (final s in stations) {
       for (final r in s.reports) {
@@ -830,6 +870,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
         now.subtract(statusReportWindow);
     try {
       final rows = await store.loadStationActivity(reportsSince: since);
+      if (!_sameSession(revision, viewer)) return;
       applyStationActivity(stations, rows);
       notifyListeners();
     } on RemoteException {
@@ -869,13 +910,17 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   // ─────────────────────────── Session and roles ───────────────────────────
 
-  /// The signed-in user. After sign-out it keeps returning the last user so
-  /// screens that are still fading out can finish building.
-  AppUser get me => currentUser ?? _lastUser!;
-  AppUser? _lastUser;
+  /// Outgoing widgets may finish a frame after logout. They must not keep
+  /// the previous profile alive or use it to authorize an action.
+  AppUser get me => currentUser ?? _signedOut;
+  final _signedOut = AppUser(
+    id: '',
+    name: 'Signed out',
+    role: PlatformRole.guest,
+    region: '',
+  );
 
-  /// The last profile is for the outgoing transition only. Never authorize
-  /// actions with it or with a profile from a different Supabase session.
+  /// Authorize only the profile belonging to the current Supabase session.
   PlatformRole? get sessionRole {
     final user = currentUser;
     if (user == null || (remote != null && user.id != remote!.userId)) {
@@ -905,8 +950,10 @@ class AppState extends ChangeNotifier implements NavigationSource {
     final account = userById(user.id);
     if (account == null || account.role == PlatformRole.admin) return;
     if (currentUser != null && currentUser!.id != account.id) {
+      _sessionRevision++;
       _clearVehicleUpdates();
       _routeRequest = null;
+      _stopLocation();
       _navigation?.clear();
       navigationVoice.reset();
     }
@@ -920,20 +967,39 @@ class AppState extends ChangeNotifier implements NavigationSource {
     remote?.signOut().catchError((Object _) {});
   }
 
-  void _clearSession() {
+  void _clearSession({String? error}) {
     _sessionRevision++;
     _refreshing = null;
     _loadingUserId = null;
     loading = false;
-    syncError = null;
+    syncError = error;
     _audit.clear();
     _clearVehicleUpdates();
     _routeRequest = null;
     _stopLocation();
     _navigation?.clear();
     navigationVoice.reset();
-    _lastUser = currentUser ?? _lastUser;
     _currentUser = null;
+    // Only sample mode owns a persistent local directory. A backend snapshot
+    // was filtered for the departing account and must be discarded in full.
+    if (isRemote) {
+      vehicleCatalog.clear();
+      users.clear();
+      communities.clear();
+      announcements.clear();
+      discussions.clear();
+      reviews.clear();
+      proposals.clear();
+      concerns.clear();
+      summaries.clear();
+      reports.clear();
+      events.clear();
+      stations.clear();
+      providers.clear();
+      referenceData.clear();
+      notifications.clear();
+      news.clear();
+    }
     notifyListeners();
   }
 
@@ -975,16 +1041,67 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   // ─────────────────── M1 Community & Tribe Management ───────────────────
 
-  GroupRole? roleIn(Community c) =>
-      sessionRole == null ? null : c.members[me.id];
+  bool _currentGroup(Community c) =>
+      sessionRole != null && identical(communityById(c.id), c);
+
+  bool _hasParentMembership(Community c, String userId) {
+    if (!c.isTribe) return true;
+    final parent = communityById(c.parentId!);
+    return parent != null &&
+        !parent.isTribe &&
+        parent.status == ApprovalStatus.approved &&
+        parent.members.containsKey(userId);
+  }
+
+  GroupRole? roleIn(Community c) {
+    if (!_currentGroup(c) ||
+        c.status != ApprovalStatus.approved ||
+        !_hasParentMembership(c, me.id)) {
+      return null;
+    }
+    final role = c.members[me.id];
+    // A platform role never grants group management privileges.
+    return role != null && !canParticipate ? GroupRole.member : role;
+  }
+
   bool isMemberOf(Community c) => roleIn(c) != null;
   bool isLeaderOf(Community c) => roleIn(c) == GroupRole.leader;
+  bool canParticipateIn(Community c) => canParticipate && isMemberOf(c);
 
-  /// Leaders and officers manage their own community or tribe.
-  bool canManage(Community c) =>
-      roleIn(c) == GroupRole.leader || roleIn(c) == GroupRole.officer;
+  /// Co-Leaders can review requests and moderate ordinary members. Only
+  /// Leaders can change group rules or appoint and remove Co-Leaders.
+  bool canManage(Community c) => switch (roleIn(c)) {
+    GroupRole.leader || GroupRole.officer => true,
+    _ => false,
+  };
 
-  bool hasRequested(Community c) => c.joinRequests.contains(me.id);
+  bool canSetRole(Community c, String userId, GroupRole role) {
+    if (!isLeaderOf(c) || userId == me.id) return false;
+    return switch (role) {
+      GroupRole.leader => false,
+      GroupRole.officer =>
+        c.members[userId] == GroupRole.member &&
+            userById(userId)?.role == PlatformRole.member &&
+            _hasParentMembership(c, userId),
+      GroupRole.member => c.members[userId] == GroupRole.officer,
+    };
+  }
+
+  bool leadsTribeOf(Community c, String userId) =>
+      !c.isTribe &&
+      communities.any(
+        (t) => t.parentId == c.id && t.members[userId] == GroupRole.leader,
+      );
+
+  bool canRemoveMember(Community c, String userId) =>
+      canManage(c) &&
+      userId != me.id &&
+      (c.members[userId] == GroupRole.member ||
+          (c.members[userId] == GroupRole.officer && isLeaderOf(c))) &&
+      !leadsTribeOf(c, userId);
+
+  bool hasRequested(Community c) =>
+      _currentGroup(c) && c.joinRequests.contains(me.id);
 
   List<Community> get approvedCommunities => communities
       .where((c) => !c.isTribe && c.status == ApprovalStatus.approved)
@@ -992,7 +1109,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   /// Approved communities and tribes the user belongs to.
   List<Community> get myGroups => communities
-      .where((c) => c.status == ApprovalStatus.approved && isMemberOf(c))
+      .where((c) => c.members.containsKey(currentUser?.id) && isMemberOf(c))
       .toList();
 
   List<Community> get myCommunities =>
@@ -1000,8 +1117,26 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   /// Communities the user created that still await admin approval.
   List<Community> get myPendingCommunities => communities
-      .where((c) => c.status == ApprovalStatus.pending && isMemberOf(c))
+      .where(
+        (c) =>
+            canParticipate &&
+            c.status == ApprovalStatus.pending &&
+            c.members[me.id] == GroupRole.leader,
+      )
       .toList();
+
+  /// Keep a request accessible for cancellation, without granting membership.
+  List<Community> get requestedGroups => communities
+      .where(
+        (c) =>
+            c.status == ApprovalStatus.approved &&
+            c.joinRequests.isNotEmpty &&
+            hasRequested(c) &&
+            !isMemberOf(c),
+      )
+      .toList();
+
+  int requestsToReview(Community c) => canManage(c) ? c.joinRequests.length : 0;
 
   List<Community> get managedGroups => myGroups.where(canManage).toList();
 
@@ -1009,128 +1144,266 @@ class AppState extends ChangeNotifier implements NavigationSource {
       .where((t) => t.parentId == c.id && t.status == ApprovalStatus.approved)
       .toList();
 
-  /// Why the current user cannot join [c], or null when they can.
-  String? joinBlockReason(Community c) {
-    if (isAdmin || isProvider) {
+  /// Admission is checked again when a request is reviewed. Existing
+  /// membership is retained if the group later changes its entry criteria.
+  String? _entryBlockReason(
+    Community c,
+    AppUser user, {
+    bool reviewing = false,
+  }) {
+    if (!_currentGroup(c) || c.status != ApprovalStatus.approved) {
+      return 'This group is not available.';
+    }
+    if (user.role == PlatformRole.guest) {
+      if (reviewing || c.joinPolicy != JoinPolicy.open) {
+        return 'Guests can join open communities only. Register as a member to request access.';
+      }
+    } else if (user.role != PlatformRole.member) {
       return 'Only members and guests can join communities.';
     }
-    if (isGuest && c.joinPolicy != JoinPolicy.open) {
-      return 'Guests can join open communities only. Register as a member to request access.';
-    }
-    if (c.requiresVerification && !me.isVerified) {
+    if (c.requiresVerification && !user.isVerified) {
       return 'This ${c.kind} admits verified owners only. Submit your vehicle proof in Profile.';
     }
-    final parent = c.parentId == null ? null : communityById(c.parentId!);
-    if (parent != null && !isMemberOf(parent)) {
-      return 'Join ${parent.name} first to enter its tribes.';
+    if (!_hasParentMembership(c, user.id)) {
+      final parent = communityById(c.parentId!);
+      return 'Join ${parent?.name ?? 'the community'} first to enter its tribes.';
     }
     return null;
   }
 
-  /// Joins an open group, or files a request for an approval-based one.
-  /// Returns true when the user became a member right away.
-  bool join(Community c) {
-    if (joinBlockReason(c) != null || isMemberOf(c)) return false;
-    if (c.joinPolicy == JoinPolicy.open) {
-      c.members[me.id] = GroupRole.member;
-      c.joinedAt[me.id] = now;
-      final row = _membership(c, me.id);
-      _push((r) => r.insert('community_members', row));
+  String? joinBlockReason(Community c) =>
+      sessionRole == null ? 'Sign in to join.' : _entryBlockReason(c, me);
+
+  bool canApproveRequest(Community c, String userId) {
+    if (!canManage(c) ||
+        !c.joinRequests.contains(userId) ||
+        c.members.containsKey(userId)) {
+      return false;
+    }
+    final user = userById(userId);
+    return user != null && _entryBlockReason(c, user, reviewing: true) == null;
+  }
+
+  final _membershipWrites = <(int, String, String)>{};
+
+  bool membershipPending(Community c, String userId) =>
+      _membershipWrites.contains((_sessionRevision, c.id, userId));
+
+  /// Membership grants access. Publish it only after a successful write,
+  /// and never carry a queued decision across sessions or stale snapshots.
+  Future<bool> _changeMembership(
+    Community c,
+    String userId,
+    Future<void> Function(RemoteStore store) write,
+    void Function(Community group) apply, {
+    bool reloadVisibility = false,
+    bool creating = false,
+  }) async {
+    final store = remote;
+    if (store == null) {
+      apply(c);
       notifyListeners();
       return true;
     }
-    if (!hasRequested(c)) {
-      c.joinRequests.add(me.id);
-      final row = _membership(c, me.id);
-      _push((r) => r.insert('join_requests', row));
-    }
-    notifyListeners();
-    return false;
-  }
-
-  void cancelRequest(Community c) {
-    c.joinRequests.remove(me.id);
-    final row = _membership(c, me.id);
-    _push((r) => r.delete('join_requests', row));
-    notifyListeners();
-  }
-
-  void leave(Community c) {
-    _removeFrom(c, me.id);
-    notifyListeners();
-  }
-
-  void decideRequest(Community c, String userId, {required bool approve}) {
-    if (!canManage(c)) return;
-    c.joinRequests.remove(userId);
-    final row = _membership(c, userId);
-    if (approve) {
-      c.members[userId] = GroupRole.member;
-      c.joinedAt[userId] = now;
-      // Admit first, then remove the request: the server treats a request
-      // removed without a membership as declined and notifies the user.
-      _push((r) => r.insert('community_members', row));
-      _push((r) => r.delete('join_requests', row));
-      _notify(userId, 'Request approved', 'You are now a member of ${c.name}.');
-    } else {
-      _push((r) => r.delete('join_requests', row));
-      _notify(
-        userId,
-        'Request declined',
-        'Your request to join ${c.name} was declined.',
-      );
-    }
-    notifyListeners();
-  }
-
-  void removeMember(Community c, String userId) {
-    if (!canManage(c) || c.members[userId] == GroupRole.leader) return;
-    _removeFrom(c, userId);
-    notifyListeners();
-  }
-
-  /// Removes a user from a group and from its tribes.
-  void _removeFrom(Community c, String userId) {
-    for (final g in [c, ...tribesOf(c)]) {
-      if (g.members.remove(userId) != null) {
-        final row = _membership(g, userId);
-        _push((r) => r.delete('community_members', row));
+    final actor = me.id;
+    final revision = _sessionRevision;
+    final key = (revision, c.id, userId);
+    if (!_membershipWrites.add(key)) return false;
+    bool active() =>
+        revision == _sessionRevision &&
+        actor == store.userId &&
+        currentUser?.id == actor;
+    final result = _writes.then((_) async {
+      try {
+        if (!active() || (!creating && !_currentGroup(c))) return false;
+        await write(store);
+        if (!active()) return false;
+        // A snapshot started before the write may still be in flight.
+        if (_refreshing != null) await _refreshing;
+        if (!active()) return false;
+        final group = communityById(c.id) ?? (creating ? c : null);
+        if (group == null) return false;
+        apply(group);
+        if (reloadVisibility) unawaited(refresh());
+        return true;
+      } catch (e) {
+        if (active()) {
+          syncError = e is RemoteException
+              ? e.message
+              : 'Could not save your change.';
+          unawaited(refresh());
+        }
+        return false;
+      } finally {
+        _membershipWrites.remove(key);
+        if (active()) notifyListeners();
       }
-    }
+    });
+    _writes = result.then<void>((_) {});
+    notifyListeners();
+    return result;
   }
 
-  /// Only the leader assigns officers.
-  void setRole(Community c, String userId, GroupRole role) {
-    if (!isLeaderOf(c) ||
-        !c.members.containsKey(userId) ||
-        userId == me.id ||
-        role == GroupRole.leader) {
-      return;
+  void _admit(Community c, String userId) {
+    c.joinRequests.remove(userId);
+    c.members.putIfAbsent(userId, () => GroupRole.member);
+    c.joinedAt.putIfAbsent(userId, () => now);
+  }
+
+  /// A successful join either grants open membership or files one request.
+  Future<bool> join(Community c) {
+    if (joinBlockReason(c) != null || isMemberOf(c) || hasRequested(c)) {
+      return Future.value(false);
     }
-    c.members[userId] = role;
+    final userId = me.id;
+    final open = c.joinPolicy == JoinPolicy.open;
     final row = _membership(c, userId);
-    _push((r) => r.update('community_members', {'role': role.name}, row));
-    _notify(
+    return _changeMembership(
+      c,
       userId,
-      'Role updated',
-      'You are now ${role.label.toLowerCase()} of ${c.name}.',
+      (r) => r.insert(open ? 'community_members' : 'join_requests', row),
+      (group) {
+        if (open) {
+          _admit(group, userId);
+        } else if (!group.joinRequests.contains(userId)) {
+          group.joinRequests.add(userId);
+        }
+      },
+      reloadVisibility: open,
     );
-    notifyListeners();
+  }
+
+  Future<bool> cancelRequest(Community c) {
+    if (!hasRequested(c)) return Future.value(false);
+    return _deleteRequest(c, me.id);
+  }
+
+  Future<bool> _deleteRequest(Community c, String userId) {
+    final row = _membership(c, userId);
+    return _changeMembership(c, userId, (r) => r.delete('join_requests', row), (
+      group,
+    ) {
+      group.joinRequests.remove(userId);
+      if (me.id != userId) {
+        _notify(
+          userId,
+          'Request declined',
+          'Your request to join ${group.name} was declined.',
+        );
+      }
+    });
+  }
+
+  Future<bool> decideRequest(
+    Community c,
+    String userId, {
+    required bool approve,
+  }) {
+    if (!canManage(c) || !c.joinRequests.contains(userId) || userId == me.id) {
+      return Future.value(false);
+    }
+    if (!approve) return _deleteRequest(c, userId);
+    if (!canApproveRequest(c, userId)) return Future.value(false);
+    // PostgreSQL consumes the request in the same transaction as admission.
+    final row = _membership(c, userId);
+    return _changeMembership(
+      c,
+      userId,
+      (r) => r.insert('community_members', row),
+      (group) {
+        _admit(group, userId);
+        _notify(
+          userId,
+          'Request approved',
+          'You are now a member of ${group.name}.',
+        );
+      },
+    );
+  }
+
+  Future<bool> leave(Community c) {
+    if (!isMemberOf(c) ||
+        c.members[me.id] == GroupRole.leader ||
+        leadsTribeOf(c, me.id)) {
+      return Future.value(false);
+    }
+    return _removeFrom(c, me.id);
+  }
+
+  Future<bool> removeMember(Community c, String userId) {
+    if (!canRemoveMember(c, userId)) return Future.value(false);
+    return _removeFrom(c, userId);
+  }
+
+  Future<bool> _removeFrom(Community c, String userId) {
+    final row = {..._membership(c, userId), 'role': c.members[userId]!.name};
+    return _changeMembership(
+      c,
+      userId,
+      (r) => r.delete('community_members', row),
+      (group) {
+        // Mirror the server cascade, including outstanding tribe requests.
+        for (final g in [
+          group,
+          ...communities.where((t) => t.parentId == group.id),
+        ]) {
+          g.members.remove(userId);
+          g.joinedAt.remove(userId);
+          g.joinRequests.remove(userId);
+          groupChats._forgetMembership(g.id, userId);
+          if (remote != null && userId == me.id) {
+            g.hiddenMembers += g.members.length;
+            g.members.clear();
+            g.joinedAt.clear();
+            g.joinRequests.clear();
+          }
+        }
+      },
+      reloadVisibility: userId == me.id,
+    );
+  }
+
+  Future<bool> setRole(Community c, String userId, GroupRole role) {
+    if (!canSetRole(c, userId, role)) return Future.value(false);
+    // Match the role the leader reviewed. A concurrent change must not
+    // succeed silently against a different assignment.
+    final row = {..._membership(c, userId), 'role': c.members[userId]!.name};
+    return _changeMembership(
+      c,
+      userId,
+      (r) => r.update('community_members', {'role': role.name}, row),
+      (group) {
+        if (!group.members.containsKey(userId)) return;
+        group.members[userId] = role;
+        _notify(
+          userId,
+          'Role updated',
+          role == GroupRole.officer
+              ? 'You are now a Co-Leader of ${group.name}.'
+              : 'You are now a member of ${group.name}.',
+        );
+      },
+    );
   }
 
   /// Creates a community (pending admin approval, to prevent impersonation of
   /// real clubs) or a tribe under a community the user manages.
-  Community createCommunity({
+  Future<Community?> createCommunity({
     required String name,
     required CommunityType type,
     required String description,
     required String rules,
     required JoinPolicy joinPolicy,
     required bool requiresVerification,
+    bool chatEnabled = true,
     String? criteriaModel,
     String? criteriaRegion,
     Community? parent,
-  }) {
+  }) async {
+    if (!canParticipate ||
+        (parent != null && (parent.isTribe || !canManage(parent)))) {
+      return null;
+    }
     final c = Community(
       id: _newId(),
       parentId: parent?.id,
@@ -1140,25 +1413,42 @@ class AppState extends ChangeNotifier implements NavigationSource {
       rules: rules,
       joinPolicy: joinPolicy,
       requiresVerification: requiresVerification,
+      chatEnabled: chatEnabled,
       criteriaModel: criteriaModel,
       criteriaRegion: criteriaRegion,
       status: parent == null ? ApprovalStatus.pending : ApprovalStatus.approved,
       createdAt: now,
       members: {me.id: GroupRole.leader},
     );
-    communities.add(c);
-    // The database adds the creator as leader.
-    _push((r) => r.insert('communities', Rows.community(c)));
-    notifyListeners();
-    return c;
+    // The database inserts the leader in the group creation transaction.
+    final saved = await _changeMembership(
+      c,
+      me.id,
+      (r) => r.insert('communities', Rows.community(c)),
+      (group) {
+        if (communityById(group.id) == null) communities.add(group);
+      },
+      creating: true,
+    );
+    return saved ? communityById(c.id) : null;
   }
 
-  void updateGroupSettings(Community c, void Function(Community) change) {
-    if (!canManage(c)) return;
-    change(c);
-    _push(
-      (r) => r.update('communities', Rows.communitySettings(c), {'id': c.id}),
-    );
+  void updateGroupSettings(
+    Community c, {
+    JoinPolicy? joinPolicy,
+    bool? requiresVerification,
+    bool? membersCanPropose,
+    String? rules,
+  }) {
+    if (!isLeaderOf(c)) return;
+    if (joinPolicy != null) c.joinPolicy = joinPolicy;
+    if (requiresVerification != null) {
+      c.requiresVerification = requiresVerification;
+    }
+    if (membersCanPropose != null) c.membersCanPropose = membersCanPropose;
+    if (rules != null) c.rules = rules;
+    final settings = Rows.communitySettings(c);
+    _push((r) => r.update('communities', settings, {'id': c.id}));
     notifyListeners();
   }
 
@@ -1193,27 +1483,33 @@ class AppState extends ChangeNotifier implements NavigationSource {
   /// uploaded first; on sample data it is kept in memory. Throws
   /// [RemoteException] when the upload fails.
   Future<void> setAvatar(Uint8List bytes, {required String contentType}) async {
+    if (sessionRole == null) return;
+    final revision = _sessionRevision;
     final store = remote;
-    final user = me;
+    final viewer = me.id;
     if (store == null) {
-      user.avatarBytes = bytes;
+      me.avatarBytes = bytes;
     } else {
       final url = await store.uploadAvatar(bytes, contentType);
-      user
+      if (!_sameSession(revision, viewer)) return;
+      me
         ..avatarUrl = url
         ..avatarBytes = null;
-      _push((r) => r.update('profiles', {'avatar_url': url}, {'id': user.id}));
+      _push((r) => r.update('profiles', {'avatar_url': url}, {'id': viewer}));
     }
     notifyListeners();
   }
 
   Future<void> removeAvatar() async {
-    final user = me;
+    if (sessionRole == null) return;
+    final viewer = me.id;
+    final revision = _sessionRevision;
     await remote?.removeAvatar();
-    user
+    if (!_sameSession(revision, viewer)) return;
+    me
       ..avatarUrl = null
       ..avatarBytes = null;
-    _push((r) => r.update('profiles', {'avatar_url': null}, {'id': user.id}));
+    _push((r) => r.update('profiles', {'avatar_url': null}, {'id': viewer}));
     notifyListeners();
   }
 
@@ -1309,6 +1605,20 @@ class AppState extends ChangeNotifier implements NavigationSource {
       'Verify ownership',
   ];
 
+  void finishGettingStarted() {
+    final user = currentUser;
+    if (user == null || !user.showGettingStarted || sessionRole == null) return;
+    user.showGettingStarted = false;
+    _push(
+      (store) => store.update(
+        'profiles',
+        {'show_getting_started': false},
+        {'id': user.id},
+      ),
+    );
+    notifyListeners();
+  }
+
   void submitVerification() {
     me.verification = VerificationStatus.pending;
     final userId = me.id;
@@ -1371,6 +1681,8 @@ class AppState extends ChangeNotifier implements NavigationSource {
   }
 
   void togglePin(Announcement a) {
+    final c = communityById(a.communityId);
+    if (c == null || !canManage(c) || !announcements.contains(a)) return;
     a.pinned = !a.pinned;
     _push((r) => r.update('announcements', {'pinned': a.pinned}, {'id': a.id}));
     notifyListeners();
@@ -1384,7 +1696,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     required bool isQuestion,
     String? vehicleModel,
   }) {
-    if (!canParticipate || !isMemberOf(c)) return;
+    if (!canParticipateIn(c)) return;
     final d = Discussion(
       id: _newId(),
       communityId: c.id,
@@ -1402,7 +1714,8 @@ class AppState extends ChangeNotifier implements NavigationSource {
   }
 
   void addReply(Discussion d, String body) {
-    if (!canParticipate) return;
+    final c = communityById(d.communityId);
+    if (c == null || !canParticipateIn(c) || !discussions.contains(d)) return;
     final reply = Reply(
       id: _newId(),
       authorId: me.id,
@@ -1499,7 +1812,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
   }
 
   bool canPropose(Community c) =>
-      canManage(c) || (canParticipate && isMemberOf(c) && c.membersCanPropose);
+      canManage(c) || (canParticipateIn(c) && c.membersCanPropose);
 
   void createProposal(
     Community c, {
@@ -1528,9 +1841,11 @@ class AppState extends ChangeNotifier implements NavigationSource {
     notifyListeners();
   }
 
-  void castVote(Proposal p, List<int> choice) {
+  Future<bool> castVote(Proposal p, List<int> choice) async {
     final c = communityById(p.communityId);
-    if (c == null || !canParticipate || !isMemberOf(c) || !isOpen(p)) return;
+    if (c == null || !canParticipateIn(c) || !isOpen(p)) return false;
+    final revision = _sessionRevision;
+    final voter = me.id;
     p.votes[me.id] = choice;
     final row = {
       'proposal_id': p.id,
@@ -1538,8 +1853,16 @@ class AppState extends ChangeNotifier implements NavigationSource {
       'choice': choice,
       'updated_at': now.toUtc().toIso8601String(),
     };
-    _push((r) => r.upsert('votes', row));
+    var recorded = remote == null;
+    _push((r) async {
+      await r.upsert('votes', row);
+      recorded = true;
+    });
+    final write = _writes;
     notifyListeners();
+    if (remote != null) await write;
+    return recorded && revision == _sessionRevision &&
+        currentUser?.id == voter && canParticipate;
   }
 
   void closeProposal(Proposal p, String outcome) {
@@ -1575,7 +1898,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     String? stationId,
     required bool hasPhoto,
   }) {
-    if (!canParticipate || !isMemberOf(c)) return;
+    if (!canParticipateIn(c)) return;
     final k = Concern(
       id: _newId(),
       communityId: c.id,
@@ -1602,7 +1925,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
 
   void toggleSupport(Concern k) {
     final c = communityById(k.communityId);
-    if (c == null || !canParticipate || !isMemberOf(c)) return;
+    if (c == null || !canParticipateIn(c)) return;
     final row = {'concern_id': k.id, 'user_id': me.id};
     if (k.supporters.remove(me.id)) {
       _push((r) => r.delete('concern_supporters', row));
@@ -1652,6 +1975,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     required String reason,
     String? communityId,
   }) {
+    if (type == 'forum_post' || type == 'forum_reply') return;
     final report = ContentReport(
       id: _newId(),
       reporterId: me.id,
@@ -1664,8 +1988,14 @@ class AppState extends ChangeNotifier implements NavigationSource {
       status: communityId == null ? ReportStatus.escalated : ReportStatus.open,
       createdAt: now,
     );
+    _addReport(report);
+  }
+
+  void _addReport(ContentReport report) {
     reports.add(report);
-    _push((r) => r.insert('content_reports', Rows.report(report)));
+    if (!report.isForum) {
+      _push((r) => r.insert('content_reports', Rows.report(report)));
+    }
     notifyListeners();
   }
 
@@ -1686,6 +2016,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
   /// The platform admin makes the final decision on escalated reports.
   void decideReport(ContentReport r, ReportStatus decision) {
     if (sessionRole == null ||
+        r.isForum ||
         !reports.contains(r) ||
         decision == ReportStatus.open) {
       return;
@@ -1773,7 +2104,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     return c != null && canManage(c);
   }
 
-  CommunityEvent createEvent({
+  CommunityEvent? createEvent({
     required Community community,
     required String title,
     required EventType type,
@@ -1785,6 +2116,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     required EventVisibility visibility,
     bool announce = true,
   }) {
+    if (!canManage(community)) return null;
     final e = CommunityEvent(
       id: _newId(),
       communityId: community.id,

@@ -51,17 +51,20 @@ class ProfileAvatar extends StatelessWidget {
 /// profile photo. The photo is resized on the device before it is stored.
 Future<void> changePhoto(BuildContext anchor) async {
   final state = anchor.read<AppState>();
+  final revision = state.sessionRevision;
+  bool sameSession() =>
+      revision == state.sessionRevision && state.sessionRole != null;
   final hasPhoto = state.me.avatarUrl != null || state.me.avatarBytes != null;
   final choice = await showAppMenu<String>(anchor, [
     const AppMenuItem('choose', 'Choose a photo', icon: 'camera'),
     if (hasPhoto)
       const AppMenuItem('remove', 'Remove photo', icon: 'close', danger: true),
   ]);
-  if (choice == null || !anchor.mounted) return;
+  if (choice == null || !anchor.mounted || !sameSession()) return;
   try {
     if (choice == 'remove') {
       await state.removeAvatar();
-      if (anchor.mounted) showToast(anchor, 'Photo removed.');
+      if (anchor.mounted && sameSession()) showToast(anchor, 'Photo removed.');
       return;
     }
     final file = await ImagePicker().pickImage(
@@ -70,14 +73,15 @@ Future<void> changePhoto(BuildContext anchor) async {
       maxHeight: 600,
       imageQuality: 82,
     );
-    if (file == null) return;
+    if (file == null || !anchor.mounted || !sameSession()) return;
     final bytes = await file.readAsBytes();
+    if (!anchor.mounted || !sameSession()) return;
     await state.setAvatar(bytes, contentType: file.mimeType ?? 'image/jpeg');
-    if (anchor.mounted) showToast(anchor, 'Profile photo updated.');
+    if (anchor.mounted && sameSession()) showToast(anchor, 'Profile photo updated.');
   } on RemoteException catch (e) {
-    if (anchor.mounted) showToast(anchor, e.message, success: false);
+    if (anchor.mounted && sameSession()) showToast(anchor, e.message, success: false);
   } catch (_) {
-    if (anchor.mounted) {
+    if (anchor.mounted && sameSession()) {
       showToast(anchor, 'Could not open your photos.', success: false);
     }
   }
@@ -797,7 +801,7 @@ class NotificationSettingsScreen extends StatelessWidget {
             children: [
               ToggleRow(
                 title: 'Community',
-                subtitle: 'Announcements, join requests and role changes',
+                subtitle: 'Announcements, join requests, role changes and unmuted chats',
                 value: me.notifyCommunity,
                 onChanged: (v) => state.setPreferences(notifyCommunity: v),
               ),
@@ -855,7 +859,7 @@ class PrivacyScreen extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         const NoticeBox(
-          'Always visible to other members: your display name and photo on posts and reviews, and the verified-owner label. Leaders and officers of your groups always see your vehicle, because they check membership criteria and event routes with it.',
+          'Members can see your name, photo and verified-owner label on posts and reviews. Group Leaders and Co-Leaders can see your vehicle to check membership criteria and event routes.',
           icon: 'lock',
         ),
       ],

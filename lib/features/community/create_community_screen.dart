@@ -25,6 +25,7 @@ class _CreateCommunityScreenState extends State<CreateCommunityScreen> {
   CommunityType _type = CommunityType.model;
   bool _approval = false;
   bool _verified = false;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -37,11 +38,13 @@ class _CreateCommunityScreenState extends State<CreateCommunityScreen> {
   bool get _ready =>
       _name.text.trim().length >= 3 && _description.text.trim().isNotEmpty;
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
     final state = context.read<AppState>();
+    setState(() => _saving = true);
     String? orNull(TextEditingController c) =>
         c.text.trim().isEmpty ? null : c.text.trim();
-    final created = state.createCommunity(
+    final created = await state.createCommunity(
       name: _name.text.trim(),
       type: _type,
       description: _description.text.trim(),
@@ -52,6 +55,14 @@ class _CreateCommunityScreenState extends State<CreateCommunityScreen> {
       criteriaRegion: orNull(_region),
       parent: widget.parent,
     );
+    if (!mounted) return;
+    if (created == null) {
+      setState(() => _saving = false);
+      if (state.syncError == null) {
+        showToast(context, 'Could not create this group.');
+      }
+      return;
+    }
     Navigator.of(context).pop();
     showToast(
       context,
@@ -65,9 +76,10 @@ class _CreateCommunityScreenState extends State<CreateCommunityScreen> {
   Widget build(BuildContext context) {
     final tribe = widget.parent != null;
     return DetailScaffold(
-      title: tribe ? 'New tribe' : 'New community',
+      title: tribe ? 'New tribe' : 'New EV group',
       bottom: AppButton(
         label: tribe ? 'Create tribe' : 'Submit for approval',
+        busy: _saving,
         expand: true,
         onTap: _ready ? _submit : null,
       ),

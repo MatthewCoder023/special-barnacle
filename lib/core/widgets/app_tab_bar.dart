@@ -8,22 +8,18 @@ import 'basics.dart';
 import 'glass.dart';
 
 class AppTab {
-  const AppTab(this.icon, this.label, {this.prominent = false});
+  const AppTab(this.icon, this.label);
 
   final String icon;
 
   /// Not shown, but read by screen readers and used to find a tab by name.
   final String label;
-
-  /// Drawn larger than the others, in its own ringed button (Home).
-  final bool prominent;
 }
 
 /// Floating glass tab bar with icons only. Content scrolls underneath and
 /// shows through the blur.
 ///
-/// A single glass highlight follows the selected icon. Home uses the brand
-/// gradient inside its ring instead.
+/// One circular highlight tracks the selected module across all tab layouts.
 class AppTabBar extends StatelessWidget {
   const AppTabBar({
     super.key,
@@ -37,83 +33,74 @@ class AppTabBar extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   static const height = 64.0;
-  static const _highlightHeight = 44.0;
+  static const _diameter = 54.0;
+  static final _indicator = BoxDecoration(
+    shape: BoxShape.circle,
+    gradient: AppColors.brandGradient,
+    border: Border.all(color: AppColors.white, width: 2),
+    boxShadow: [
+      BoxShadow(
+        color: AppColors.cyan.withValues(alpha: 0.18),
+        blurRadius: 9,
+        offset: const Offset(0, 2),
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final duration = AppMotion.of(context, AppMotion.standard);
-    final onProminent = tabs[index].prominent;
     final direction = Directionality.of(context) == TextDirection.rtl
         ? -1.0
         : 1.0;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        bottomInset > 0 ? bottomInset : 14,
-      ),
-      child: Glass(
-        radius: height / 2,
-        blur: 18,
-        tint: AppColors.cyanMist,
-        opacity: 0.74,
-        child: SizedBox(
-          height: height,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final slot = constraints.maxWidth / tabs.length;
-              return Stack(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Give up outer margins before shrinking the 48-point tap targets.
+        final width = constraints.maxWidth;
+        final margin = ((width - tabs.length * 48) / 2).clamp(0.0, 24.0);
+        final slot = (width - 2 * margin) / tabs.length;
+        final diameter = (slot - 6).clamp(0.0, _diameter);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            margin,
+            0,
+            margin,
+            bottomInset > 0 ? bottomInset : 14,
+          ),
+          child: Glass(
+            radius: height / 2,
+            blur: 18,
+            tint: AppColors.cyanMist,
+            opacity: 0.74,
+            child: SizedBox(
+              height: height,
+              child: Stack(
                 children: [
-                  // Translate a single slot at paint time. Its width adapts
-                  // to rotation without animating the bar's layout.
+                  // Slide by whole slots at paint time, keeping the circle
+                  // centered on resize without moving the tap targets.
                   PositionedDirectional(
                     start: 0,
                     top: 0,
                     width: slot,
                     height: height,
                     child: AnimatedSlide(
-                      key: ValueKey(duration == Duration.zero),
+                      key: ValueKey((
+                        duration == Duration.zero,
+                        direction,
+                        tabs.length,
+                      )),
                       offset: Offset(direction * index, 0),
                       duration: duration,
                       curve: AppMotion.move,
                       child: Center(
-                        child: SizedBox(
-                          width: (slot - 6).clamp(0.0, 60.0),
-                          height: _highlightHeight,
-                          child: AnimatedOpacity(
-                            // Home shows its own active state.
-                            opacity: onProminent ? 0 : 1,
-                            duration: duration,
-                            curve: AppMotion.move,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    AppColors.cyan.withValues(alpha: 0.17),
-                                    AppColors.cyan.withValues(alpha: 0.36),
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  _highlightHeight / 2,
-                                ),
-                                border: Border.all(
-                                  color: AppColors.white.withValues(
-                                    alpha: 0.85,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                        child: SizedBox.square(
+                          dimension: diameter,
+                          child: DecoratedBox(decoration: _indicator),
                         ),
                       ),
                     ),
                   ),
-                  // Fill the bar so each icon centres on its highlight and the
-                  // whole slot is tappable.
                   Positioned.fill(
                     child: Row(
                       children: [
@@ -130,11 +117,11 @@ class AppTabBar extends StatelessWidget {
                     ),
                   ),
                 ],
-              );
-            },
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -195,13 +182,11 @@ class _TabButtonState extends State<_TabButton> {
   Widget build(BuildContext context) {
     final tab = widget.tab;
     final active = widget.active;
-    final scale = switch ((_expanded, active, tab.prominent)) {
-      (true, _, true) => 1.06,
-      (true, _, false) => 1.12,
-      (false, true, true) => 1.01,
-      (false, true, false) => 1.04,
-      _ => 0.96,
-    };
+    final scale = _expanded
+        ? 1.12
+        : active
+        ? 1.04
+        : 0.96;
     final inactive = MediaQuery.highContrastOf(context)
         ? AppColors.navy
         : Color.lerp(AppColors.inkSoft, AppColors.navy, 0.38);
@@ -229,87 +214,18 @@ class _TabButtonState extends State<_TabButton> {
                 duration: widget.duration,
                 // Keep the curve stable when a fast switch reverses the tween.
                 curve: AppMotion.move,
-                child: tab.prominent
-                    ? _ProminentIcon(
-                        icon: tab.icon,
-                        active: active,
-                        duration: widget.duration,
-                      )
-                    : TweenAnimationBuilder<Color?>(
-                        tween: ColorTween(
-                          end: active ? AppColors.navy : inactive,
-                        ),
-                        duration: widget.duration,
-                        curve: AppMotion.move,
-                        builder: (_, color, _) =>
-                            AppIcon(tab.icon, size: 23, color: color),
-                      ),
+                child: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: active ? AppColors.navy : inactive),
+                  duration: widget.duration,
+                  curve: AppMotion.move,
+                  builder: (_, color, _) =>
+                      AppIcon(tab.icon, size: 26, color: color),
+                ),
               ),
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-/// The larger Home button: a 54 pt circle with a thin cyan ring, filled
-/// with the brand sweep while active.
-class _ProminentIcon extends StatelessWidget {
-  const _ProminentIcon({
-    required this.icon,
-    required this.active,
-    required this.duration,
-  });
-
-  final String icon;
-  final bool active;
-  final Duration duration;
-
-  static const _size = 54.0;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        // Resting state: white with a cyan ring.
-        Container(
-          width: _size,
-          height: _size,
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.92),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: AppColors.cyan.withValues(alpha: 0.55),
-              width: 1.5,
-            ),
-          ),
-        ),
-        // Active state: the gradient fades in over it.
-        AnimatedOpacity(
-          opacity: active ? 1 : 0,
-          duration: duration,
-          curve: AppMotion.move,
-          child: Container(
-            width: _size,
-            height: _size,
-            decoration: BoxDecoration(
-              gradient: AppColors.brandGradient,
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.white, width: 2),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.cyan.withValues(alpha: 0.18),
-                  blurRadius: 9,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-          ),
-        ),
-        AppIcon(icon, size: 28, color: AppColors.navy),
-      ],
     );
   }
 }

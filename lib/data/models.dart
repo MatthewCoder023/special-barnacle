@@ -94,6 +94,7 @@ class AppUser {
     this.notifyCommunity = true,
     this.notifyEvents = true,
     this.notifyPolls = true,
+    this.showGettingStarted = false,
     this.showVehicle = true,
     this.showNameOnStations = true,
   });
@@ -122,6 +123,9 @@ class AppUser {
   bool notifyCommunity;
   bool notifyEvents;
   bool notifyPolls;
+
+  /// Offered on first sign-in. Older profiles and sample accounts opt out.
+  bool showGettingStarted;
 
   /// Privacy preferences: whether other members see this user's vehicle on
   /// member lists, and their name on station check-ins and status reports.
@@ -162,7 +166,8 @@ enum JoinPolicy {
 
 enum GroupRole {
   leader('Leader'),
-  officer('Officer'),
+  // Preserve the stored role and existing assignments across app versions.
+  officer('Co-Leader'),
   member('Member');
 
   const GroupRole(this.label);
@@ -186,6 +191,7 @@ class Community {
     this.criteriaModel,
     this.criteriaRegion,
     this.membersCanPropose = true,
+    this.chatEnabled = true,
     this.status = ApprovalStatus.approved,
     Map<String, GroupRole>? members,
     List<String>? joinRequests,
@@ -225,6 +231,7 @@ class Community {
 
   /// Voting rule: whether ordinary members may open proposals.
   bool membersCanPropose;
+  bool chatEnabled;
   ApprovalStatus status;
 
   /// User id to role in this group.
@@ -236,6 +243,20 @@ class Community {
 
   bool get isTribe => parentId != null;
   String get kind => isTribe ? 'tribe' : 'community';
+
+  /// Search only the public group profile, never its roster or discussions.
+  bool matchesSearch(String query) {
+    final terms = query.trim().toLowerCase();
+    if (terms.isEmpty) return true;
+    final profile = [
+      name,
+      type.label,
+      description,
+      ?criteriaModel,
+      ?criteriaRegion,
+    ].join(' ').toLowerCase();
+    return terms.split(RegExp(r'\s+')).every(profile.contains);
+  }
 }
 
 // ─────────────── M2 Community Engagement & Governance ───────────────
@@ -463,8 +484,9 @@ class ContentReport {
   final String id;
   final String reporterId;
 
-  /// 'discussion', 'reply', 'review' or 'concern'.
+  /// Group content, reviews, concerns or public forum contributions.
   final String contentType;
+  bool get isForum => contentType == 'forum_post' || contentType == 'forum_reply';
   final String contentId;
   final String contentTitle;
   final String reason;

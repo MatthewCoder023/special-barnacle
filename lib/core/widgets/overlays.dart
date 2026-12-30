@@ -285,7 +285,7 @@ Future<T?> showAppDialog<T>(
         child: Material(
           color: AppColors.white,
           borderRadius: BorderRadius.circular(24),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(22),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -304,14 +304,12 @@ Future<T?> showAppDialog<T>(
                 ],
                 if (content != null) ...[const SizedBox(height: 14), content],
                 const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    for (final (i, a) in actions(dialogContext).indexed) ...[
-                      if (i > 0) const SizedBox(width: 10),
-                      a,
-                    ],
-                  ],
+                OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 10,
+                  overflowSpacing: 10,
+                  children: actions(dialogContext),
                 ),
               ],
             ),
@@ -594,11 +592,14 @@ class DetailScaffold extends StatelessWidget {
                         ),
                         const SizedBox(width: 14),
                         Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleLarge,
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
                           ),
                         ),
                         for (final a in actions) ...[

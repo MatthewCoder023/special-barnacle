@@ -72,7 +72,7 @@ class Glass extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: shape,
-        child: solid
+        child: solid || blur == 0
             ? surface
             : BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),

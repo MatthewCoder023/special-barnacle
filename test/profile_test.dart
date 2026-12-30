@@ -99,7 +99,7 @@ void main() {
         visibility: state.events.first.visibility,
         announce: false,
       );
-      expect(e.title, 'Meetup');
+      expect(e!.title, 'Meetup');
       expect(notesFor('u1'), u1Before + 1);
     });
 

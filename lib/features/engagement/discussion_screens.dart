@@ -62,18 +62,40 @@ class DiscussionCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const AppIcon('chat', size: 15, color: AppColors.inkFaint),
+                const SizedBox(width: 8),
+                const AppIcon('chat', size: 15, color: AppColors.inkSoft),
                 const SizedBox(width: 4),
-                Text(
-                  '${d.replies.length}',
-                  style: Theme.of(context).textTheme.bodySmall,
+                AppValueTransition(
+                  value: d.replies.length,
+                  child: Text(
+                    '${d.replies.length}',
+                    semanticsLabel: plural(
+                      d.replies.length,
+                      'reply',
+                      'replies',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
                 const SizedBox(width: 12),
-                const AppIcon('thumb', size: 15, color: AppColors.inkFaint),
+                AppIcon(
+                  'thumb',
+                  size: 15,
+                  color:
+                      d.helpful.contains(
+                        context.watch<AppState>().currentUser?.id,
+                      )
+                      ? AppColors.tealDeep
+                      : AppColors.inkSoft,
+                ),
                 const SizedBox(width: 4),
-                Text(
-                  '${d.helpful.length}',
-                  style: Theme.of(context).textTheme.bodySmall,
+                AppValueTransition(
+                  value: d.helpful.length,
+                  child: Text(
+                    '${d.helpful.length}',
+                    semanticsLabel: '${d.helpful.length} helpful votes',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               ],
             ),
@@ -148,58 +170,32 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
                     controller: _reply,
                     minLines: 1,
                     maxLines: 3,
-                    onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
                       hintText: 'Write a reply',
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
-                AppButton(
-                  label: 'Reply',
-                  onTap: _reply.text.trim().isEmpty
-                      ? null
-                      : () {
-                          state.addReply(d, _reply.text.trim());
-                          _reply.clear();
-                          FocusScope.of(context).unfocus();
-                          setState(() {});
-                        },
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _reply,
+                  builder: (_, value, _) => AppButton(
+                    label: 'Reply',
+                    onTap: value.text.trim().isEmpty
+                        ? null
+                        : () {
+                            state.addReply(d, _reply.text.trim());
+                            _reply.clear();
+                            FocusScope.of(context).unfocus();
+                          },
+                  ),
                 ),
               ],
             )
           : null,
-      children: [
-        AuthorLine(userId: d.authorId, at: d.createdAt, community: c),
-        const SizedBox(height: 14),
-        Text(d.title, style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            Tag(d.topic),
-            if (d.isQuestion) const Tag('Question', tone: Tone.teal),
-            if (d.vehicleModel != null)
-              Tag(d.vehicleModel!, tone: Tone.neutral, icon: 'car'),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Text(d.body, style: Theme.of(context).textTheme.bodyLarge),
-        const SizedBox(height: 14),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: HelpfulButton(votes: d.helpful, type: 'discussion', id: d.id),
-        ),
-        SectionHeader(plural(replies.length, 'reply', 'replies')),
-        if (replies.isEmpty)
-          EmptyState(
-            icon: 'chat',
-            title: 'No replies yet',
-            message: canReply ? null : 'Only group members can reply.',
-          ),
-        for (final (i, r) in replies.indexed)
-          FadeIn.list(
+      rows: SliverChildBuilderDelegate(
+        (_, i) {
+          final r = replies[i];
+          return FadeIn.list(
             key: ValueKey(r.id),
             index: i,
             child: Padding(
@@ -217,13 +213,15 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
                     Text(r.body),
                     const SizedBox(height: 12),
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        HelpfulButton(
-                          votes: r.helpful,
-                          type: 'reply',
-                          id: r.id,
+                        Flexible(
+                          child: HelpfulButton(
+                            votes: r.helpful,
+                            type: 'reply',
+                            id: r.id,
+                          ),
                         ),
-                        const Spacer(),
                         Pressable(
                           label: 'Report this reply',
                           onTap: () => showReportSheet(
@@ -249,24 +247,72 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
                 ),
               ),
             ),
+          );
+        },
+        childCount: replies.length,
+        findChildIndexCallback: (key) {
+          if (key is! ValueKey<String>) return null;
+          final index = replies.indexWhere((r) => r.id == key.value);
+          return index < 0 ? null : index;
+        },
+      ),
+      children: [
+        AuthorLine(userId: d.authorId, at: d.createdAt, community: c),
+        const SizedBox(height: 14),
+        Text(d.title, style: Theme.of(context).textTheme.headlineMedium),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            Tag(d.topic),
+            if (d.isQuestion) const Tag('Question', tone: Tone.teal),
+            if (d.vehicleModel != null)
+              Tag(d.vehicleModel!, tone: Tone.neutral, icon: 'car'),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(d.body, style: Theme.of(context).textTheme.bodyLarge),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: HelpfulButton(votes: d.helpful, type: 'discussion', id: d.id),
+        ),
+        Semantics(
+          liveRegion: true,
+          child: AppValueTransition(
+            value: replies.length,
+            alignment: Alignment.centerLeft,
+            child: SectionHeader(plural(replies.length, 'reply', 'replies')),
+          ),
+        ),
+        if (replies.isEmpty && state.loading)
+          const AppLoadingIndicator(label: 'Loading replies…')
+        else if (replies.isEmpty)
+          EmptyState(
+            icon: 'chat',
+            title: 'No replies yet',
+            message: canReply ? null : 'Only group members can reply.',
           ),
       ],
     );
   }
 }
 
-/// Opens the form for a new announcement (leaders and officers) or a new
+/// Opens the form for a new announcement (Leaders and Co-Leaders) or a new
 /// discussion (members).
 void showNewPostSheet(
   BuildContext context,
   Community community, {
   required bool announcement,
 }) {
+  final author = context.read<AppState>().currentUser?.id;
   showAppSheet<void>(
     context,
     title: announcement ? 'New announcement' : 'New post',
     builder: (_) => _PostForm(
       community: community,
+      authorId: author,
       announcement: announcement,
       onDone: (message) => showToast(context, message),
     ),
@@ -276,11 +322,13 @@ void showNewPostSheet(
 class _PostForm extends StatefulWidget {
   const _PostForm({
     required this.community,
+    required this.authorId,
     required this.announcement,
     required this.onDone,
   });
 
   final Community community;
+  final String? authorId;
   final bool announcement;
   final ValueChanged<String> onDone;
 
@@ -304,7 +352,15 @@ class _PostFormState extends State<_PostForm> {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.read<AppState>();
+    final state = context.watch<AppState>();
+    final group = state.communityById(widget.community.id);
+    if (group == null ||
+        state.currentUser?.id != widget.authorId ||
+        !(widget.announcement
+            ? state.canManage(group)
+            : state.canParticipateIn(group))) {
+      return const NoticeBox('You no longer have permission to post here.');
+    }
     final vehicle = state.me.vehicle;
     final ready = _title.text.trim().isNotEmpty && _body.text.trim().isNotEmpty;
     return Column(
@@ -365,14 +421,14 @@ class _PostFormState extends State<_PostForm> {
               : () {
                   if (widget.announcement) {
                     state.postAnnouncement(
-                      widget.community,
+                      group,
                       _title.text.trim(),
                       _body.text.trim(),
                       pinned: _flag,
                     );
                   } else {
                     state.postDiscussion(
-                      widget.community,
+                      group,
                       title: _title.text.trim(),
                       body: _body.text.trim(),
                       topic: _topic,
@@ -384,7 +440,7 @@ class _PostFormState extends State<_PostForm> {
                   widget.onDone(
                     widget.announcement
                         ? 'Announcement posted. Members were notified.'
-                        : 'Posted to ${widget.community.name}.',
+                        : 'Posted to ${group.name}.',
                   );
                 },
         ),

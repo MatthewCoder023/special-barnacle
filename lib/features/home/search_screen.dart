@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/basics.dart';
 import '../../core/widgets/overlays.dart';
+import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../charging/provider_detail_screen.dart';
 import '../charging/station_detail_screen.dart';
@@ -41,8 +42,7 @@ class _SearchScreenState extends State<SearchScreen> {
           if (q.isNotEmpty) ...[
             for (final c in state.communities.where(
               (c) =>
-                  c.status.name == 'approved' &&
-                  (hit(c.name) || hit(c.description)),
+                  c.status == ApprovalStatus.approved && c.matchesSearch(q),
             ))
               (
                 'community',

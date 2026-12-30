@@ -20,11 +20,17 @@ class TabPage extends StatelessWidget {
     required this.title,
     this.actions = const [],
     required this.children,
+    this.rows,
+    this.onRefresh,
+    this.onBack,
   });
 
   final String title;
   final List<Widget> actions;
   final List<Widget> children;
+  final SliverChildDelegate? rows;
+  final Future<void> Function()? onRefresh;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +42,7 @@ class TabPage extends StatelessWidget {
       child: state.isRemote
           ? RefreshIndicator(
               color: AppColors.tealDeep,
-              onRefresh: state.refresh,
+              onRefresh: onRefresh ?? state.refresh,
               child: list,
             )
           : list,
@@ -44,23 +50,62 @@ class TabPage extends StatelessWidget {
   }
 
   Widget _buildList(BuildContext context) {
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, tabBarClearance),
-      children: [
+    const physics = AlwaysScrollableScrollPhysics();
+    const padding = EdgeInsets.fromLTRB(20, 14, 20, tabBarClearance);
+    final heading = Semantics(
+      header: true,
+      child: Text(title, style: Theme.of(context).textTheme.headlineMedium),
+    );
+    final header = [
+      if (actions.length > 2 && onBack == null)
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 8,
+          spacing: 6,
+          children: [
+            heading,
+            Wrap(spacing: 6, runSpacing: 6, children: actions),
+          ],
+        )
+      else
         Row(
           children: [
-            Expanded(
-              child: Text(title, style: Theme.of(context).textTheme.headlineMedium),
-            ),
+            if (onBack != null) ...[
+              IconSquare(icon: 'back', label: 'Back', onTap: onBack),
+              const SizedBox(width: 12),
+            ],
+            Expanded(child: heading),
             for (final a in actions) ...[const SizedBox(width: 8), a],
           ],
         ),
-        const SizedBox(height: 16),
-        ...children,
-      ],
-    );
+      const SizedBox(height: 16),
+      ...children,
+    ];
+    if (rows != null) {
+      return AppSectionList(
+        physics: physics,
+        padding: padding,
+        header: header,
+        rows: rows!,
+      );
+    }
+    return ListView(physics: physics, padding: padding, children: header);
   }
+}
+
+/// The first few cards stay in the animated header. Build the rest on demand
+/// in the same viewport, with no second scroll position or entrance replay.
+SliverChildBuilderDelegate rowsAfterEntrance<T>(
+  List<T> items,
+  Widget Function(T) build, {
+  Widget? footer,
+}) {
+  final start = math.min(items.length, AppMotion.entranceRows);
+  return SliverChildBuilderDelegate((_, index) {
+    final i = start + index;
+    return i == items.length ? footer : build(items[i]);
+  }, childCount: items.length - start + (footer == null ? 0 : 1));
 }
 
 /// Crossfades between the bodies of a segmented view (UI rule 10).
@@ -162,7 +207,7 @@ class HelpfulButton extends StatelessWidget {
       onTap: state.canParticipate
           ? () => state.toggleHelpful(votes, type: type, id: id)
           : null,
-      label: 'Mark as helpful',
+      label: mine && type != 'review' ? 'Undo helpful vote' : 'Mark as helpful',
       child: AnimatedContainer(
         duration: AppMotion.of(context, AppMotion.fast),
         curve: AppMotion.move,
@@ -174,21 +219,27 @@ class HelpfulButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppIcon(
-              'thumb',
-              size: 14,
-              color: mine ? AppColors.tealDeep : AppColors.inkSoft,
+            AppValueTransition(
+              value: type != 'review' && mine,
+              duration: AppMotion.fast,
+              child: AppIcon(
+                type != 'review' && mine ? 'check' : 'thumb',
+                size: 14,
+                color: mine ? AppColors.tealDeep : AppColors.inkSoft,
+              ),
             ),
             const SizedBox(width: 6),
-            AppValueTransition(
-              value: votes.length,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Helpful · ${votes.length}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: mine ? AppColors.tealDeep : AppColors.inkSoft,
+            Flexible(
+              child: AppValueTransition(
+                value: votes.length,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Helpful · ${votes.length}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: mine ? AppColors.tealDeep : AppColors.inkSoft,
+                  ),
                 ),
               ),
             ),
@@ -232,7 +283,7 @@ Future<void> showReportSheet(
     context,
     communityId == null
         ? 'Report sent to the platform administrator.'
-        : 'Report sent to the community officers.',
+        : 'Report sent to the group leaders.',
   );
 }
 

@@ -7,7 +7,7 @@ import '../../core/widgets/glass.dart';
 import '../../core/widgets/overlays.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
-import '../admin/admin_screen.dart';
+import '../analytics/analytics_screen.dart';
 import '../charging/services_screen.dart';
 import '../community/communities_screen.dart';
 import '../home/home_screen.dart';
@@ -15,16 +15,16 @@ import '../profile/profile_screen.dart';
 import '../provider/provider_home_screen.dart';
 import '../route/route_screen.dart';
 
-/// Bottom-tab shell. Home is always the middle tab and the one shown first.
-/// The other tabs depend on the signed-in role:
-///
-/// - Member, leader, guest: Community, Route, Home, Services, Profile
-/// - Service provider: Listings, Route, Home, Services, Profile
-/// - Platform administrator: Admin, Community, Home, Route, Profile
-///
-/// Events have no tab of their own: they live inside Community.
+/// Community is the starting point for every role. Keep secondary screens
+/// mounted so returning from News or Profile preserves the selected view.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
+
+  static bool hasHeaderShortcuts(BuildContext context) {
+    final role = context.select<AppState, PlatformRole?>((s) => s.sessionRole);
+    return (role == PlatformRole.member || role == PlatformRole.guest) &&
+        context.findAncestorStateOfType<_AppShellState>() != null;
+  }
 
   /// Switches to the tab with [label] from any screen below the shell.
   /// [communityView] also picks a view inside the Community tab, for
@@ -43,55 +43,78 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  String _selected = _home.label;
+  String _selected = _hub.label;
+  String? _detail;
+  String get _visible => _detail ?? _selected;
 
   /// Asks the Community tab to show one of its views.
   final _communityView = ValueNotifier<String?>(null);
 
-  static const _community = AppTab('community', 'Community');
+  static const _hub = AppTab('community', 'Community');
+  static const _market = AppTab('store', 'Marketplace');
+  static const _analytics = AppTab('chart', 'Analytics');
   static const _route = AppTab('route', 'Route');
-  static const _home = AppTab('home', 'Home', prominent: true);
+  static const _home = AppTab('home', 'Home');
   static const _services = AppTab('wrench', 'Services');
   static const _profile = AppTab('profile', 'Profile');
 
   late final _communityScreen = CommunitiesScreen(viewRequest: _communityView);
 
   List<(AppTab, Widget)> _tabs(PlatformRole role) => switch (role) {
-    PlatformRole.provider => const [
-      (AppTab('store', 'Listings'), ProviderHomeScreen()),
-      (_route, RouteScreen()),
-      (_home, HomeScreen()),
-      (_services, ServicesScreen()),
-      (_profile, ProfileScreen()),
+    PlatformRole.provider => [
+      const (AppTab('store', 'Listings'), ProviderHomeScreen()),
+      const (_route, RouteScreen()),
+      (_hub, _communityScreen),
+      const (_services, ServicesScreen()),
+      const (_profile, ProfileScreen()),
     ],
     PlatformRole.admin => [
-      const (AppTab('shield', 'Admin'), AdminScreen()),
-      (_community, _communityScreen),
       const (_home, HomeScreen()),
+      (_hub, _communityScreen),
       const (_route, RouteScreen()),
       const (_profile, ProfileScreen()),
     ],
     _ => [
-      (_community, _communityScreen),
       const (_route, RouteScreen()),
-      const (_home, HomeScreen()),
-      const (_services, ServicesScreen()),
-      const (_profile, ProfileScreen()),
+      const (_market, ServicesScreen(marketplace: true)),
+      (_hub, _communityScreen),
+      (_analytics, AnalyticsScreen(active: _visible == _analytics.label)),
     ],
   };
 
   void _goTo(String label, String? communityView) {
     final role = context.read<AppState>().sessionRole;
     if (role == null) return;
+    // Older shortcuts can still open the inbox without a separate module.
+    if (label == 'Chats') {
+      if (role != PlatformRole.member) return;
+      label = _hub.label;
+      communityView = 'Chats';
+    }
+    final consumer = role == PlatformRole.member || role == PlatformRole.guest;
+    if (label == 'News') label = _home.label;
+    if ((label == _home.label && role != PlatformRole.admin) ||
+        (label == _profile.label && consumer)) {
+      FocusScope.of(context).unfocus();
+      setState(() => _detail = label);
+      return;
+    }
+    if (consumer && label == _services.label) label = _market.label;
     if (!_tabs(role).any((t) => t.$1.label == label)) return;
     if (communityView != null) _communityView.value = communityView;
     _select(label);
   }
 
   void _select(String label) {
-    if (label == _selected) return;
-    setState(() => _selected = label);
+    if (label == _selected && _detail == null) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _selected = label;
+      _detail = null;
+    });
   }
+
+  void _back() => _select(_selected);
 
   @override
   void dispose() {
@@ -115,56 +138,71 @@ class _AppShellState extends State<AppShell> {
         showToast(context, message, success: false);
       });
     }
+    final consumer = role == PlatformRole.member || role == PlatformRole.guest;
+    if (role == PlatformRole.admin ||
+        (!consumer && _detail == _profile.label)) {
+      _detail = null;
+    }
     final tabs = _tabs(role);
-    // Roles can change during a session. Preserve the visible module when
-    // its position moves and leave a revoked console immediately.
-    if (!tabs.any((t) => t.$1.label == _selected)) _selected = _home.label;
+    // Preserve a shared module across a role refresh, even if its slot moves.
+    if (!tabs.any((t) => t.$1.label == _selected)) _selected = _hub.label;
     final index = tabs.indexWhere((t) => t.$1.label == _selected);
+    final pages = [
+      ...tabs,
+      if (role != PlatformRole.admin) (_home, HomeScreen(onBack: _back)),
+      if (consumer) (_profile, ProfileScreen(onBack: _back)),
+    ];
     // Another screen asked for a route ("Route here"): show the Route tab,
     // which plans it.
     final routeRequest = context.select<AppState, Place?>(
       (s) => s.routeRequest,
     );
-    if (routeRequest != null && _selected != _route.label) {
+    if (routeRequest != null && _visible != _route.label) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _select(_route.label);
       });
     }
-    return Scaffold(
-      extendBody: true,
-      body: AppBackdrop(
-        child: Stack(
-          children: [
-            // Keep scroll positions and the live map mounted. Only the
-            // selected tab can take focus, handle taps or start a Hero flight.
-            for (var i = 0; i < tabs.length; i++)
-              IgnorePointer(
-                key: ValueKey(tabs[i].$1.label),
-                ignoring: i != index,
-                child: _TabFade(
-                  selected: i == index,
-                  child: ExcludeSemantics(
-                    excluding: i != index,
-                    child: ExcludeFocus(
-                      excluding: i != index,
-                      child: HeroMode(
-                        enabled: i == index,
-                        child: TickerMode(
-                          enabled: i == index,
-                          child: tabs[i].$2,
+    return PopScope(
+      canPop: _detail == null,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && _detail != null) _back();
+      },
+      child: Scaffold(
+        extendBody: true,
+        body: AppBackdrop(
+          child: Stack(
+            children: [
+              // Keep scroll positions and the live map mounted. Only the
+              // selected tab can take focus, handle taps or start a Hero flight.
+              for (final (tab, page) in pages)
+                IgnorePointer(
+                  key: ValueKey(tab.label),
+                  ignoring: tab.label != _visible,
+                  child: _TabFade(
+                    selected: tab.label == _visible,
+                    child: ExcludeSemantics(
+                      excluding: tab.label != _visible,
+                      child: ExcludeFocus(
+                        excluding: tab.label != _visible,
+                        child: HeroMode(
+                          enabled: tab.label == _visible,
+                          child: TickerMode(
+                            enabled: tab.label == _visible,
+                            child: page,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
-      ),
-      bottomNavigationBar: AppTabBar(
-        tabs: [for (final t in tabs) t.$1],
-        index: index,
-        onChanged: (i) => _select(tabs[i].$1.label),
+        bottomNavigationBar: AppTabBar(
+          tabs: [for (final t in tabs) t.$1],
+          index: index,
+          onChanged: (i) => _select(tabs[i].$1.label),
+        ),
       ),
     );
   }

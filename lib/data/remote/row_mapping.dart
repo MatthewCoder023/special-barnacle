@@ -1,4 +1,7 @@
+import '../forum.dart';
+import '../group_chat.dart';
 import '../models.dart';
+import '../petition.dart';
 import 'remote_store.dart';
 
 /// Table names, in the order they are loaded.
@@ -64,6 +67,135 @@ const statusReportWindow = Duration(days: 90);
 const remoteFunctions = ['member_counts', 'poll_ballots', 'event_attendance'];
 
 typedef Row = Map<String, dynamic>;
+
+PetitionPage petitionPageFromRow(Row row) => PetitionPage(
+  serverTime: _time(row['server_time']),
+  eligible: row['eligible'] as int,
+  items: [
+    for (final item in (row['items'] as List).cast<Row>())
+      Petition(
+        id: item['id'] as int,
+        communityId: item['community_id'] as String,
+        authorId: item['author_id'] as String? ?? '',
+        content: PetitionDraft.fromFields(item),
+        createdAt: _time(item['created_at']),
+        revision: item['revision'] as int,
+        status: PetitionStatus.values.byName(item['status'] as String),
+        commentCount: item['comment_count'] as int,
+        totalVotes: item['total_votes'] as int,
+        quorum: item['quorum'] as int?,
+        deadline: item['deadline'] == null ? null : _time(item['deadline']),
+        approvals: item['approvals'] as int?,
+        myVote: item['my_vote'] as bool?,
+        publicationId: item['publication_id'] as int?,
+        closedAt: item['closed_at'] == null ? null : _time(item['closed_at']),
+      ),
+  ],
+  comments: [
+    for (final note in (row['comments'] as List).cast<Row>())
+      Reply(
+        id: note['id'].toString(),
+        authorId: note['author_id'] as String? ?? '',
+        body: note['body'] as String,
+        createdAt: _time(note['created_at']),
+      ),
+  ],
+);
+
+PublicPetition publicPetitionFromRow(Row row) => PublicPetition(
+  id: row['id'] as int,
+  communityId: row['community_id'] as String,
+  groupName: row['group_name'] as String,
+  title: row['title'] as String,
+  objective: row['objective'] as String,
+  background: row['background'] as String?,
+  arguments: row['arguments'] as String?,
+  approvedAt: _time(row['approved_at']),
+  publishedAt: _time(row['published_at']),
+  closedAt: row['closed_at'] == null ? null : _time(row['closed_at']),
+  outcome: row['outcome'] as String?,
+  supporters: row['supporters'] as int,
+  endorsements: row['endorsements'] as int,
+  supported: row['supported'] as bool,
+  myEndorsements: (row['my_endorsements'] as List).cast<String>().toSet(),
+);
+
+ForumFeedback forumFeedbackFromRow(Row? row) => ForumFeedback(
+  helpful: (row?['helpful'] as num?)?.toInt() ?? 0,
+  credible: (row?['credible'] as num?)?.toInt() ?? 0,
+  myHelpful: row?['my_helpful'] as bool? ?? false,
+  myCredible: row?['my_credible'] as bool? ?? false,
+  reported: row?['reported'] as bool? ?? false,
+);
+
+ForumPost forumPostFromRow(Row row) => ForumPost(
+  feedback: forumFeedbackFromRow(row['feedback'] as Row?),
+  id: row['id'] as String,
+  authorId: row['author_id'] as String,
+  title: row['title'] as String,
+  body: row['body'] as String,
+  category: ForumCategory.values.byName(row['category'] as String),
+  isQuestion: row['is_question'] as bool,
+  createdAt: _time(row['created_at']),
+  replyCount: (row['reply_count'] as num?)?.toInt() ?? 0,
+);
+
+ForumReply forumReplyFromRow(Row row) => ForumReply(
+  feedback: forumFeedbackFromRow(row['feedback'] as Row?),
+  id: row['id'] as String,
+  authorId: row['author_id'] as String,
+  body: row['body'] as String,
+  createdAt: _time(row['created_at']),
+);
+
+ForumThread forumThreadFromRow(Row row) {
+  final post = forumPostFromRow(row['post'] as Row);
+  return (
+    post: post,
+    replies: [
+      for (final reply in (row['replies'] as List).cast<Row>())
+        if (reply['post_id'] == post.id) forumReplyFromRow(reply),
+    ],
+  );
+}
+
+GroupChatAlert groupChatAlertFromRow(Row row) => (
+  communityId: row['community_id'] as String,
+  joinedAt: _time(row['joined_at']),
+  unreadCount: (row['unread_count'] as num).toInt(),
+);
+
+GroupChatReport groupChatReportFromRow(Row row) => GroupChatReport(
+  id: (row['report_id'] as num).toInt(),
+  reason: row['reason'] as String,
+  message: groupChatMessageFromRow(row['message'] as Row),
+);
+
+GroupChatMessage groupChatMessageFromRow(Row row) {
+  final removed = row['removed_at'];
+  return GroupChatMessage(
+    id: (row['id'] as num).toInt(),
+    communityId: row['community_id'] as String,
+    senderId: row['sender_id'] as String,
+    createdAt: _time(row['created_at']),
+    body: removed == null ? row['body'] as String : null,
+    imageId: removed == null ? row['image_id'] as String? : null,
+    removedAt: removed == null ? null : _time(removed),
+  );
+}
+
+GroupChatSummary groupChatSummaryFromRow(Row row) {
+  final latest = row['latest_message'];
+  return GroupChatSummary(
+    communityId: row['community_id'] as String,
+    muted: row['muted'] as bool,
+    lastReadId: (row['last_read_id'] as num).toInt(),
+    unreadCount: (row['unread_count'] as num).toInt(),
+    latestMessage: latest == null
+        ? null
+        : groupChatMessageFromRow(latest as Row),
+  );
+}
 
 /// The directory also contains other users' profiles. Only the signed-in
 /// account can opt this load into the console's data. RLS still applies.
@@ -177,6 +309,7 @@ RemoteSnapshot buildSnapshot(Map<String, List<Row>> tables) {
         notifyCommunity: r['notify_community'] as bool? ?? true,
         notifyEvents: r['notify_events'] as bool? ?? true,
         notifyPolls: r['notify_polls'] as bool? ?? true,
+        showGettingStarted: r['show_getting_started'] == true,
         showVehicle: r['show_vehicle'] as bool? ?? true,
         showNameOnStations: r['show_name_on_stations'] as bool? ?? true,
       ),
@@ -204,6 +337,8 @@ RemoteSnapshot buildSnapshot(Map<String, List<Row>> tables) {
           criteriaModel: r['criteria_model'] as String?,
           criteriaRegion: r['criteria_region'] as String?,
           membersCanPropose: r['members_can_propose'] as bool? ?? true,
+          // Older backends have no private chat policies. Fail closed.
+          chatEnabled: r['chat_enabled'] as bool? ?? false,
           status: ApprovalStatus.values.byName(r['status'] as String),
           createdAt: _time(r['created_at']),
           members: {
@@ -543,13 +678,14 @@ class Rows {
   static Row community(Community c) => {
     'id': c.id,
     'parent_id': c.parentId,
+    if (!c.chatEnabled) 'chat_enabled': false,
     ...communitySettings(c),
     'name': c.name,
     'type': c.type.name,
     'description': c.description,
   };
 
-  /// The fields leaders and officers may change.
+  /// Group settings reserved for the leader and platform administrators.
   static Row communitySettings(Community c) => {
     'rules': c.rules,
     'join_policy': c.joinPolicy.name,
