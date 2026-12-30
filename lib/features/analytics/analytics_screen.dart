@@ -158,9 +158,21 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${plural(stats.total, 'station')} · Last 24 hours',
-                  style: text.titleSmall,
+                Semantics(
+                  liveRegion: widget.active,
+                  excludeSemantics: true,
+                  label:
+                      '${filter == null ? 'All stations' : 'My connector'}. '
+                      '${stats.working} of ${plural(stats.total, 'station')} reported working '
+                      'in the last 24 hours. ${stats.down} reported down. ${stats.unknown} unknown.',
+                  child: AppValueTransition(
+                    value: (filter != null, stats.total),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${plural(stats.total, 'station')} · Last 24 hours',
+                      style: text.titleSmall,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 BarList(
@@ -171,11 +183,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  stats.reports == 0
-                      ? 'No reports in the last ${statusReportWindow.inDays} days.'
-                      : '${stats.workingReports} of ${plural(stats.reports, 'report')} marked working in the last ${statusReportWindow.inDays} days.',
-                  style: text.bodySmall,
+                AppValueTransition(
+                  value: (stats.workingReports, stats.reports),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    stats.reports == 0
+                        ? 'No reports in the last ${statusReportWindow.inDays} days.'
+                        : '${stats.workingReports} of ${plural(stats.reports, 'report')} marked working in the last ${statusReportWindow.inDays} days.',
+                    style: text.bodySmall,
+                  ),
                 ),
               ],
             ),

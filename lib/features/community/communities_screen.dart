@@ -125,6 +125,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
       );
     }
     final discover = view == 'Discover';
+    final filtered = _type != 0 || _query.text.trim().isNotEmpty;
     final typeFilter = _type == 0 ? null : CommunityType.values[_type - 1];
     final groups = switch (view) {
       'Discover' =>
@@ -181,13 +182,23 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
                 ),
                 const SizedBox(height: 14),
               ],
-              if (groups.isEmpty && discover)
+              if (groups.isEmpty && discover) ...[
                 const EmptyState(
                   icon: 'search',
                   title: 'No matching groups',
                   message: 'Try a different name, model or region.',
-                )
-              else if (groups.isEmpty) ...[
+                ),
+                if (filtered)
+                  AppButton(
+                    label: 'Clear filters',
+                    kind: AppButtonKind.soft,
+                    onTap: () {
+                      FocusScope.of(context).unfocus();
+                      _query.clear();
+                      setState(() => _type = 0);
+                    },
+                  ),
+              ] else if (groups.isEmpty) ...[
                 const EmptyState(
                   icon: 'community',
                   title: 'No communities yet',

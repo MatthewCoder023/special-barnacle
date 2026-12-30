@@ -70,8 +70,7 @@ void main() {
     addTearDown(driver.dispose);
     await driver.restoreSession();
     expect(driver.teslaPilot, isNull);
-    driver.setVehicle(_model);
-    await Future<void>.value();
+    await driver.setVehicle(_model);
   }
 
   Map<String, Object> reading([
@@ -219,10 +218,10 @@ void main() {
         store.isSignedIn = true;
         await driver.restoreSession();
       } else {
-        driver.setVehicle(SeedData.vehicles.first);
+        await driver.setVehicle(driver.vehicleCatalog.first);
       }
       expect(driver.teslaPilot, isNull);
-      driver.setVehicle(_model);
+      await driver.setVehicle(_model);
       gate.complete(reply);
       await read;
       expect(driver.batteryUpdatedAt, isNull);

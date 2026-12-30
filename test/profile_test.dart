@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:evyahe/core/utils/format.dart';
+import 'package:evyahe/data/models.dart';
 import 'package:evyahe/data/remote/remote_store.dart';
 import 'package:evyahe/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'backend_test.dart' show FakeStore;
 
 void main() {
   late AppState state;
@@ -14,38 +18,118 @@ void main() {
   });
 
   group('edit profile', () {
-    test('saves name, city and a normalized username', () {
-      final error = state.updateProfile(
-          name: 'Mika S.', region: 'Pasig', username: ' Mika_Ev ');
+    test('saves name, city and a normalized username', () async {
+      final error = await state.updateProfile(
+        name: 'Mika S.',
+        region: 'Pasig',
+        username: ' Mika_Ev ',
+      );
       expect(error, isNull);
       expect(state.me.name, 'Mika S.');
       expect(state.me.region, 'Pasig');
       expect(state.me.username, 'mika_ev');
     });
 
-    test('rejects a malformed username and leaves the profile unchanged', () {
-      final before = state.me.name;
-      for (final bad in ['ab', 'has space', 'way_too_long_for_a_username_x', 'né']) {
-        expect(
-          state.updateProfile(name: 'Changed', region: '', username: bad),
-          isNotNull,
-          reason: bad,
-        );
-      }
-      expect(state.me.name, before);
-    });
+    test(
+      'rejects a malformed username and leaves the profile unchanged',
+      () async {
+        final before = state.me.name;
+        for (final bad in [
+          'ab',
+          'has space',
+          'way_too_long_for_a_username_x',
+          'né',
+        ]) {
+          expect(
+            await state.updateProfile(
+              name: 'Changed',
+              region: '',
+              username: bad,
+            ),
+            isNotNull,
+            reason: bad,
+          );
+        }
+        expect(state.me.name, before);
+      },
+    );
 
-    test('rejects a username another user already has', () {
+    test('rejects a username another user already has', () async {
       state.userById('u2')!.username = 'rafael';
-      expect(state.updateProfile(name: 'Mika', region: '', username: 'Rafael'),
-          'That username is taken.');
+      expect(
+        await state.updateProfile(name: 'Mika', region: '', username: 'Rafael'),
+        'That username is taken.',
+      );
     });
 
-    test('an empty username clears it', () {
-      state.updateProfile(name: 'Mika', region: '', username: 'mika');
-      state.updateProfile(name: 'Mika', region: '', username: '');
+    test('an empty username clears it', () async {
+      await state.updateProfile(name: 'Mika', region: '', username: 'mika');
+      await state.updateProfile(name: 'Mika', region: '', username: '');
       expect(state.me.username, isNull);
     });
+  });
+
+  test(
+    'photo changes wait for profile writes and report a rejected update',
+    () async {
+      final store = FakeStore()..isSignedIn = true;
+      final remote = AppState.remote(store);
+      addTearDown(remote.dispose);
+      await remote.restoreSession();
+      final gate = store.writeDelay = Completer<void>();
+      final photo = remote.setAvatar(Uint8List(3), contentType: 'image/png');
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.me.avatarUrl, isNull);
+      gate.complete();
+      await photo;
+      expect(remote.me.avatarUrl, isNotNull);
+      store.rejectTable = 'profiles';
+      await expectLater(remote.removeAvatar(), throwsA(isA<RemoteException>()));
+      expect(remote.me.avatarUrl, isNotNull);
+    },
+  );
+
+  test(
+    'a failed vehicle change preserves the verified vehicle and battery',
+    () async {
+      final store = FakeStore()..isSignedIn = true;
+      final remote = AppState.remote(store);
+      addTearDown(remote.dispose);
+      await remote.restoreSession();
+      final original = remote.me.vehicle;
+      remote.setBattery(83);
+      store.rejectTable = 'profiles';
+      final error = await remote.setVehicle(
+        const Vehicle(
+          id: 'other-catalog-id',
+          brand: 'BYD',
+          model: 'Dolphin',
+          type: VehicleType.bev,
+          connectors: [ConnectorType.ccs2],
+          batteryKwh: 44.9,
+          kwhPerKm: 0.15,
+        ),
+      );
+      expect(error, isNotNull);
+      expect(remote.me.vehicle, same(original));
+      expect(remote.me.isVerified, isTrue);
+      expect(remote.batteryPct, 83);
+    },
+  );
+
+  test('a rejected verification request stays retryable', () async {
+    final store = FakeStore()..isSignedIn = true;
+    final remote = AppState.remote(store);
+    addTearDown(remote.dispose);
+    await remote.restoreSession();
+    remote.me.verification = VerificationStatus.none;
+    store.rejectTable = 'profiles';
+    expect(await remote.submitVerification(), isNotNull);
+    expect(remote.me.verification, VerificationStatus.none);
+    store.rejectTable = null;
+    expect(await remote.submitVerification(), isNull);
+    expect(remote.me.verification, VerificationStatus.pending);
+    expect(store.writes, hasLength(1));
   });
 
   test('profile photo is kept and removed on sample data', () async {

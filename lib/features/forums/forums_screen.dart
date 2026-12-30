@@ -107,6 +107,7 @@ class _ForumsScreenState extends State<ForumsScreen> {
       label: (i) => i == 0 ? 'All topics' : ForumCategory.values[i - 1].label,
     );
     if (choice == null || !mounted) return;
+    if (choice == (_category?.index ?? -1) + 1) return;
     _category = choice == 0 ? null : ForumCategory.values[choice - 1];
     _change();
   }
@@ -256,7 +257,7 @@ class _ForumsScreenState extends State<ForumsScreen> {
             ),
         ],
         const SizedBox(height: 14),
-        if (!_busy && _error == null && _posts.isEmpty)
+        if (!_busy && _error == null && _posts.isEmpty) ...[
           EmptyState(
             icon: filtered ? 'search' : 'chat',
             title: filtered ? 'No matching posts' : 'No forum posts yet',
@@ -266,6 +267,19 @@ class _ForumsScreenState extends State<ForumsScreen> {
                 ? 'Share an EV tip or ask a question.'
                 : null,
           ),
+          if (filtered)
+            AppButton(
+              label: 'Clear filters',
+              kind: AppButtonKind.soft,
+              onTap: () {
+                FocusScope.of(context).unfocus();
+                _query.clear();
+                _category = null;
+                _unanswered = false;
+                _change();
+              },
+            ),
+        ],
       ],
     );
   }

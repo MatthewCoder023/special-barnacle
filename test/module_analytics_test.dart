@@ -308,6 +308,16 @@ void main() {
       expect(analytics('2 stations · Last 24 hours'), findsOneWidget);
       await tap(tester, analytics('My connector'));
       expect(analytics('1 station · Last 24 hours'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(
+          RegExp(r'My connector\. 0 of 1 station reported working.*1 unknown'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'All stations\. 0 of 2')),
+        findsNothing,
+      );
       expect(analytics('Pasig'), findsNothing);
       await tap(tester, tab('Marketplace'));
       await tap(tester, tab('Analytics'));

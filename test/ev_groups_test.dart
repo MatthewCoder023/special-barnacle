@@ -173,6 +173,18 @@ void main() {
     },
   );
 
+  testWidgets('Discover clears the type and search in one tap', (tester) async {
+    await open(tester, reduced: true);
+    await tap(tester, find.text('Discover'));
+    await tap(tester, find.text('Model').first);
+    await search(tester, 'does not exist');
+    await tap(tester, find.text('Clear filters'));
+    expect(find.text('Clear filters'), findsNothing);
+    expect(find.byTooltip('Clear search'), findsNothing);
+    expect(find.text(circle.name), findsOneWidget);
+    expect(find.text(owners.name), findsOneWidget);
+  });
+
   testWidgets('revoked Co-Leader cannot submit an open announcement form', (
     tester,
   ) async {

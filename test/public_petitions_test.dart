@@ -460,6 +460,40 @@ void main() {
     expect(find.text(_title), findsNothing);
   });
 
+  testWidgets(
+    'a confirmed support survives refresh failure and retry only reads',
+    (tester) async {
+      final p = await publish();
+      final store = FakeStore()..isSignedIn = true;
+      final remote = AppState.remote(store);
+      addTearDown(remote.dispose);
+      await remote.restoreSession();
+      final key = p.id.toString();
+      store.publicPages[key] = Future.value([p]);
+      await open(tester, PublicPetitionScreen(id: p.id), state: remote);
+      await tap(tester, find.text('Support petition'));
+      final reload = Completer<List<PublicPetition>>();
+      store.publicPages[key] = reload.future;
+      await tester.tap(find.text('Support'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(store.writes.single.$1, 'support');
+      reload.completeError(RemoteException('Offline'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Support recorded'), findsOneWidget);
+      expect(
+        find.textContaining('Could not refresh this petition'),
+        findsOneWidget,
+      );
+      store.publicPages[key] = Future.value([p]);
+      await tap(tester, find.text('Retry'));
+      expect(find.text(_title), findsOneWidget);
+      expect(store.writes, hasLength(1));
+    },
+  );
+
   testWidgets('a slow failed search cannot replace newer results', (
     tester,
   ) async {

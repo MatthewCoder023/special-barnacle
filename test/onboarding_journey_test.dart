@@ -164,6 +164,85 @@ void main() {
     TargetPlatform.android,
   });
   testWidgets(
+    'profile draft survives rejection and confirms only after retry',
+    (tester) async {
+      final store = _Accounts()..isSignedIn = true;
+      final state = await _launch(tester, store);
+      await _tap(tester, find.text('Edit profile'));
+      await tester.enterText(find.byType(TextField).last, 'Pasig');
+      final gate = store.writeDelay = Completer<void>();
+      store.rejectTable = 'profiles';
+      await tester.tap(find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      expect(find.text('Profile saved.'), findsNothing);
+      expect(find.text('Please wait'), findsOneWidget);
+      expect(state.me.region, isEmpty);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('permission'), findsOneWidget);
+      expect(find.text('Pasig'), findsOneWidget);
+      expect(state.me.region, isEmpty);
+      expect(store.writes, isEmpty);
+      store.rejectTable = null;
+      await _tap(tester, find.text('Save'));
+      expect(state.me.region, 'Pasig');
+      expect(store.writes, hasLength(1));
+      expect(find.text('Profile saved.'), findsOneWidget);
+    },
+    variant: mobile,
+  );
+
+  testWidgets(
+    'My EV does not show an unconfirmed vehicle or lose the previous account state',
+    (tester) async {
+      final store = _Accounts()..isSignedIn = true;
+      final state = await _launch(tester, store, reduced: true);
+      await _tap(tester, find.text('My EV'));
+      await _tap(tester, find.text('Add your vehicle'));
+      store.rejectTable = 'profiles';
+      final gate = store.writeDelay = Completer<void>();
+      await _tap(tester, find.text('BYD Atto 3'));
+      expect(find.text('Saving vehicle…'), findsOneWidget);
+      expect(find.text('Vehicle added.'), findsNothing);
+      expect(state.me.vehicle, isNull);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(state.me.vehicle, isNull);
+      expect(find.text('Add your vehicle'), findsOneWidget);
+      expect(find.textContaining('permission'), findsOneWidget);
+      expect(store.writes, isEmpty);
+    },
+    variant: mobile,
+  );
+
+  test(
+    'a pending save and queued vehicle change cannot cross sessions',
+    () async {
+      final store = FakeStore()..isSignedIn = true;
+      final state = AppState.remote(store);
+      addTearDown(state.dispose);
+      await state.restoreSession();
+      final gate = store.writeDelay = Completer<void>();
+      final save = state.updateProfile(
+        name: 'Previous session',
+        region: 'Pasig',
+      );
+      final change = state.setVehicle(state.vehicleCatalog.first);
+      await Future<void>.delayed(Duration.zero);
+      state.signOut();
+      store.isSignedIn = true;
+      await state.restoreSession();
+      gate.complete();
+      expect(await save, isNotNull);
+      expect(await change, isNotNull);
+      expect(state.me.name, 'Mika Santos');
+      expect(state.me.verification, VerificationStatus.verified);
+      expect(store.writes, hasLength(1));
+    },
+  );
+
+  testWidgets(
     'first launch through registration, profile, EV, Community and replay',
     (tester) async {
       final store = _Accounts();

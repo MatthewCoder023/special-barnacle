@@ -328,9 +328,9 @@ void main() {
         batteryKwh: original.batteryKwh,
         kwhPerKm: original.kwhPerKm,
       );
-      second.setVehicle(model('another-id', original.model));
+      await second.setVehicle(model('another-id', original.model));
       expect(second.batteryUpdatedAt, isNull);
-      second.setVehicle(model(original.id!, 'Renamed model'));
+      await second.setVehicle(model(original.id!, 'Renamed model'));
       expect(second.batteryPct, 81);
     },
   );

@@ -352,10 +352,13 @@ void main() {
       await tester.tap(find.text('Helpful · 0').first);
       await tester.pump();
       expect(find.text('Helpful · 5'), findsNothing);
+      expect(find.bySemanticsLabel('Saving Helpful rating'), findsOneWidget);
+      expect(find.bySemanticsLabel('Saving Credible rating'), findsNothing);
       store.writeDelay!.complete();
       await tester.pumpAndSettle();
       expect(store.writes, hasLength(1));
       expect(find.text('Helpful · 5'), findsOneWidget);
+      expect(find.bySemanticsLabel('Saving Helpful rating'), findsNothing);
     },
   );
 

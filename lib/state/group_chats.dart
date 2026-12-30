@@ -184,6 +184,7 @@ class GroupChats {
     Community group,
     String text, {
     Uint8List? image,
+    VoidCallback? onPhotoUploaded,
   }) => _withAccess(group, (store, viewer) async {
     final body = text.trim();
     if ((body.isEmpty && image == null) ||
@@ -198,7 +199,15 @@ class GroupChats {
     if (store != null) {
       final message = image == null
           ? await store.sendGroupChatMessage(group.id, body)
-          : await _sendPhoto(group, store, viewer, imageId!, image, body);
+          : await _sendPhoto(
+              group,
+              store,
+              viewer,
+              imageId!,
+              image,
+              body,
+              onPhotoUploaded,
+            );
       if (message.communityId != group.id ||
           message.senderId != viewer ||
           message.imageId != imageId) {
@@ -228,6 +237,7 @@ class GroupChats {
     String id,
     Uint8List image,
     String body,
+    VoidCallback? onPhotoUploaded,
   ) async {
     final path = '${group.id}/$viewer/$id.png';
     final revision = _state._sessionRevision;
@@ -240,6 +250,8 @@ class GroupChats {
           joined != group.joinedAt[viewer]) {
         throw RemoteException('Chat access changed.');
       }
+      // Upload completion is separate from the server accepting the message.
+      onPhotoUploaded?.call();
       return await store.sendChatImage(group.id, id, body);
     } on RemoteException {
       // A lost acknowledgement might still have committed. Storage rejects

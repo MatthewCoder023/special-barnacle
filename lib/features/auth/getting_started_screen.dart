@@ -31,6 +31,7 @@ class _GettingStartedScreenState extends State<GettingStartedScreen> {
     final state = context.watch<AppState>();
     final user = state.me;
     final role = user.role;
+    final hasPhoto = user.avatarUrl != null || user.avatarBytes != null;
     final driver = role == PlatformRole.member || role == PlatformRole.guest;
     final text = Theme.of(context).textTheme;
     final tips = [
@@ -104,9 +105,12 @@ class _GettingStartedScreenState extends State<GettingStartedScreen> {
                 _GuideRow(
                   icon: 'profile',
                   title: 'Edit profile',
-                  detail: user.region.trim().isEmpty
-                      ? 'Add your city or photo'
-                      : user.region,
+                  completed: user.region.trim().isNotEmpty || hasPhoto,
+                  detail: user.region.trim().isNotEmpty
+                      ? user.region
+                      : hasPhoto
+                      ? 'Profile photo added'
+                      : 'Add your city or photo',
                   onTap: () => pushScreen(context, const EditProfileScreen()),
                 ),
                 if (driver) ...[
@@ -114,6 +118,7 @@ class _GettingStartedScreenState extends State<GettingStartedScreen> {
                   _GuideRow(
                     icon: 'car',
                     title: 'My EV',
+                    completed: user.vehicle != null,
                     detail: user.vehicle?.name ?? 'Match chargers to your EV',
                     onTap: () => pushScreen(context, const VehicleScreen()),
                   ),
@@ -231,6 +236,7 @@ class _GuideRow extends StatelessWidget {
     required this.detail,
     required this.onTap,
     this.expanded,
+    this.completed = false,
   });
 
   final String icon;
@@ -238,6 +244,7 @@ class _GuideRow extends StatelessWidget {
   final String detail;
   final VoidCallback onTap;
   final bool? expanded;
+  final bool completed;
 
   @override
   Widget build(BuildContext context) {
@@ -251,10 +258,18 @@ class _GuideRow extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppIcon(
-                icon,
-                size: 21,
-                color: expanded == true ? AppColors.tealDeep : AppColors.ink,
+              AppValueTransition(
+                value: completed,
+                child: Semantics(
+                  label: completed ? 'Set up' : null,
+                  child: AppIcon(
+                    completed ? 'check' : icon,
+                    size: 21,
+                    color: completed || expanded == true
+                        ? AppColors.tealDeep
+                        : AppColors.ink,
+                  ),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(

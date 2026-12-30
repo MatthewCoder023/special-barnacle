@@ -112,6 +112,8 @@ class _ThreadState extends LiveChatState<_Thread> {
   bool _more = false;
   bool _older = false;
   bool _sending = false;
+  bool _uploadingPhoto = false;
+  int? _confirmedPhoto;
   bool _picking = false;
   Uint8List? _photo;
   int? _arrival;
@@ -170,6 +172,7 @@ class _ThreadState extends LiveChatState<_Thread> {
     _messages.clear();
     _arrival = null;
     _photo = null;
+    _confirmedPhoto = null;
     _loaded = _more = _newMessages = false;
   }
 
@@ -337,12 +340,21 @@ class _ThreadState extends LiveChatState<_Thread> {
     final group = widget.group;
     setState(() {
       _sending = true;
+      _uploadingPhoto = _photo != null && app.isRemote;
       _sendError = null;
     });
     try {
-      final message = await chats.send(group, text, image: _photo);
+      final message = await chats.send(
+        group,
+        text,
+        image: _photo,
+        onPhotoUploaded: () {
+          if (mounted && !_revoked) setState(() => _uploadingPhoto = false);
+        },
+      );
       if (!mounted || _revoked || !chats.canAccess(group)) return;
       _draft.clear();
+      _confirmedPhoto = message.imageId == null ? null : message.id;
       _photo = null;
       // The change signal may have beaten the RPC response.
       final slot = _slot(message.id);
@@ -357,7 +369,12 @@ class _ThreadState extends LiveChatState<_Thread> {
     } on RemoteException catch (e) {
       if (mounted) _sendError = e.message;
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _uploadingPhoto = false;
+        });
+      }
     }
   }
 
@@ -622,6 +639,7 @@ class _ThreadState extends LiveChatState<_Thread> {
           child: _Bubble(
             message: msg,
             mine: mine,
+            confirmed: mine && !msg.isRemoved && msg.id == _confirmedPhoto,
             author: mine ? 'You' : app.userName(msg.senderId),
             report: mine || msg.isRemoved ? null : () => _report(msg),
             remove: !msg.isRemoved && chats.canModerate(widget.group)
@@ -636,6 +654,7 @@ class _ThreadState extends LiveChatState<_Thread> {
   Widget _composer(bool compact) {
     final image = _photo;
     final canSend = !_picking && !_sending;
+    final status = _uploadingPhoto ? 'Uploading photo…' : 'Sending photo…';
     void remove() => setState(() {
       _photo = null;
       _sendError = null;
@@ -675,9 +694,14 @@ class _ThreadState extends LiveChatState<_Thread> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            _sending ? 'Sending photo…' : 'Photo',
-                            style: Theme.of(context).textTheme.labelLarge,
+                          child: AppValueTransition(
+                            value: (_sending, _uploadingPhoto),
+                            alignment: Alignment.centerLeft,
+                            duration: AppMotion.fast,
+                            child: Text(
+                              _sending ? status : 'Photo',
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
                           ),
                         ),
                         IconSquare(
@@ -743,11 +767,23 @@ class _ThreadState extends LiveChatState<_Thread> {
               if (_sending)
                 Semantics(
                   liveRegion: true,
-                  label: 'Sending message',
-                  child: const SizedBox.square(
+                  label: image == null ? 'Sending message' : status,
+                  child: SizedBox.square(
                     dimension: 44,
                     child: Center(
-                      child: AppIcon('clock', color: AppColors.cyanDeep),
+                      child: AppValueTransition(
+                        value: _uploadingPhoto,
+                        duration: AppMotion.fast,
+                        child: _uploadingPhoto && !AppMotion.reduced(context)
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.cyanDeep,
+                                ),
+                              )
+                            : const AppIcon('clock', color: AppColors.cyanDeep),
+                      ),
                     ),
                   ),
                 )
@@ -779,12 +815,14 @@ class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.message,
     required this.mine,
+    required this.confirmed,
     required this.author,
     required this.report,
     required this.remove,
   });
   final GroupChatMessage message;
   final bool mine;
+  final bool confirmed;
   final String author;
   final VoidCallback? report;
   final VoidCallback? remove;
@@ -855,13 +893,30 @@ class _Bubble extends StatelessWidget {
                 label: 'View petition',
                 kind: AppButtonKind.ghost,
                 small: true,
-                onTap: () => pushScreen(
-                  context,
-                  PublicPetitionScreen(id: publication),
-                ),
+                onTap: () =>
+                    pushScreen(context, PublicPetitionScreen(id: publication)),
               ),
             const SizedBox(height: 4),
-            Text('${fmtDate(date)} · ${fmtTime(date)}', style: text.bodySmall),
+            Wrap(
+              spacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${fmtDate(date)} · ${fmtTime(date)}',
+                  style: text.bodySmall,
+                ),
+                if (confirmed)
+                  Semantics(
+                    liveRegion: true,
+                    label: 'Photo sent',
+                    child: const AppIcon(
+                      'check',
+                      size: 14,
+                      color: AppColors.tealDeep,
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

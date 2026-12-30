@@ -26,13 +26,17 @@ class ForumFeedbackBar extends StatefulWidget {
 
 class _ForumFeedbackBarState extends State<ForumFeedbackBar> {
   bool _busy = false;
+  ForumRating? _pending;
 
   Future<void> _act(ForumRating? rating) async {
     if (_busy) return;
     final state = context.read<AppState>();
     final viewer = state.currentUser?.id;
     final item = widget.item;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _pending = rating;
+    });
     try {
       if (rating == null) {
         final reason = await pickOption<String>(
@@ -67,7 +71,12 @@ class _ForumFeedbackBarState extends State<ForumFeedbackBar> {
     } on RemoteException catch (e) {
       if (mounted) showToast(context, e.message, success: false);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _pending = null;
+        });
+      }
     }
   }
 
@@ -85,12 +94,18 @@ class _ForumFeedbackBarState extends State<ForumFeedbackBar> {
 
     Widget vote(ForumRating rating, String label, int count, bool selected) {
       if (!canRate) return Text('$count $label', style: small);
+      final saving = _pending == rating;
       return Semantics(
         container: true,
+        liveRegion: saving,
         value: count == 1 ? '1 rating' : '$count ratings',
         selected: selected,
         child: Pressable(
-          label: selected ? 'Withdraw $label rating' : 'Rate $label',
+          label: saving
+              ? 'Saving $label rating'
+              : selected
+              ? 'Withdraw $label rating'
+              : 'Rate $label',
           onTap: _busy ? null : () => _act(rating),
           child: AnimatedContainer(
             duration: AppMotion.of(context, AppMotion.fast),
@@ -104,14 +119,20 @@ class _ForumFeedbackBarState extends State<ForumFeedbackBar> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AppIcon(
-                  selected
-                      ? 'check'
-                      : rating == ForumRating.helpful
-                      ? 'thumb'
-                      : 'shield',
-                  size: 14,
-                  color: selected ? AppColors.tealDeep : AppColors.inkSoft,
+                AppValueTransition(
+                  value: (saving, selected),
+                  duration: AppMotion.fast,
+                  child: AppIcon(
+                    saving
+                        ? 'clock'
+                        : selected
+                        ? 'check'
+                        : rating == ForumRating.helpful
+                        ? 'thumb'
+                        : 'shield',
+                    size: 14,
+                    color: selected ? AppColors.tealDeep : AppColors.inkSoft,
+                  ),
                 ),
                 const SizedBox(width: 5),
                 Flexible(

@@ -704,11 +704,17 @@ class SupabaseStore implements RemoteStore {
     String table,
     PostgrestFilterBuilder<dynamic> query,
   ) async {
-    if (table == 'community_members' ||
+    if (table == 'profiles' ||
+        table == 'community_members' ||
         table == 'join_requests' ||
         table == 'communities') {
       final result = await query.count(CountOption.exact);
       if (result.count != 1) {
+        if (table == 'profiles') {
+          throw RemoteException(
+            'Could not confirm the profile update. Refresh and try again.',
+          );
+        }
         throw RemoteException('Group access changed. Refresh and try again.');
       }
     } else {

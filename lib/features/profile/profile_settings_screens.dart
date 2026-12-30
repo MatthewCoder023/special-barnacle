@@ -102,6 +102,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final _username = TextEditingController(text: _me.username ?? '');
   late final _region = TextEditingController(text: _me.region);
   String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -111,16 +112,30 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     super.dispose();
   }
 
-  void _save() {
-    final error = context.read<AppState>().updateProfile(
+  Future<void> _save() async {
+    if (_saving) return;
+    final state = context.read<AppState>();
+    final revision = state.sessionRevision;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await state.updateProfile(
       name: _name.text.trim(),
       username: _username.text,
       region: _region.text.trim(),
     );
-    if (error != null) {
-      setState(() => _error = error);
+    if (!mounted ||
+        state.sessionRevision != revision ||
+        state.sessionRole == null) {
       return;
     }
+    setState(() {
+      _saving = false;
+      _error = error;
+    });
+    if (error != null || ModalRoute.of(context)?.isCurrent != true) return;
     Navigator.of(context).pop();
     showToast(context, 'Profile saved.');
   }
@@ -135,6 +150,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       title: 'Edit profile',
       bottom: AppButton(
         label: 'Save',
+        busy: _saving,
         expand: true,
         onTap: ready ? _save : null,
       ),
@@ -148,31 +164,44 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               icon: 'camera',
               kind: AppButtonKind.ghost,
               small: true,
-              onTap: () => changePhoto(anchor),
+              onTap: _saving ? null : () => changePhoto(anchor),
             ),
           ),
         ),
         const SizedBox(height: 14),
         if (_error != null) ...[
-          NoticeBox(_error!, tone: Tone.danger, icon: 'alert'),
+          Semantics(
+            liveRegion: true,
+            child: NoticeBox(_error!, tone: Tone.danger, icon: 'alert'),
+          ),
           const SizedBox(height: 14),
         ],
-        AppField(
-          controller: _name,
-          label: 'Display name',
-          hint: 'Shown on your posts and reviews',
-          onChanged: (_) => setState(() {}),
-        ),
-        AppField(
-          controller: _username,
-          label: 'Username (optional)',
-          hint: '3 to 20 letters, digits or underscores',
-          onChanged: (_) => setState(() => _error = null),
-        ),
-        AppField(
-          controller: _region,
-          label: 'City or region',
-          hint: 'e.g. Makati, Metro Manila',
+        ExcludeFocus(
+          excluding: _saving,
+          child: IgnorePointer(
+            ignoring: _saving,
+            child: Column(
+              children: [
+                AppField(
+                  controller: _name,
+                  label: 'Display name',
+                  hint: 'Shown on your posts and reviews',
+                  onChanged: (_) => setState(() {}),
+                ),
+                AppField(
+                  controller: _username,
+                  label: 'Username (optional)',
+                  hint: '3 to 20 letters, digits or underscores',
+                  onChanged: (_) => setState(() => _error = null),
+                ),
+                AppField(
+                  controller: _region,
+                  label: 'City or region',
+                  hint: 'e.g. Makati, Metro Manila',
+                ),
+              ],
+            ),
+          ),
         ),
         Text(
           'Your name appears on posts and reviews. Your city helps you find local communities.',
@@ -198,11 +227,41 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
 /// The user's vehicle, its specifications, charging preferences and
 /// ownership verification.
-class VehicleScreen extends StatelessWidget {
+class VehicleScreen extends StatefulWidget {
   const VehicleScreen({super.key});
+
+  @override
+  State<VehicleScreen> createState() => _VehicleScreenState();
+}
+
+class _VehicleScreenState extends State<VehicleScreen> {
+  bool _saving = false;
+  bool _requesting = false;
+
+  Future<void> _requestVerification() async {
+    if (_saving || _requesting) return;
+    final state = context.read<AppState>();
+    final revision = state.sessionRevision;
+    setState(() => _requesting = true);
+    final error = await state.submitVerification();
+    if (!mounted) return;
+    setState(() => _requesting = false);
+    if (revision != state.sessionRevision ||
+        state.sessionRole == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    showToast(
+      context,
+      error ?? 'Verification requested.',
+      success: error == null,
+    );
+  }
 
   Future<void> _choose(BuildContext context) async {
     final state = context.read<AppState>();
+    if (_saving || _requesting) return;
+    final revision = state.sessionRevision;
     final current = state.me.vehicle;
     final picked = await pickOption<Vehicle>(
       context,
@@ -215,10 +274,27 @@ class VehicleScreen extends StatelessWidget {
           .where((v) => v.name == current?.name)
           .firstOrNull,
     );
-    if (picked == null || !context.mounted) return;
-    final changed = picked.name != current?.name;
-    state.setVehicle(picked);
-    if (changed) {
+    if (picked == null ||
+        !mounted ||
+        !context.mounted ||
+        revision != state.sessionRevision ||
+        state.sessionRole == null) {
+      return;
+    }
+    if (picked.id == current?.id && picked.name == current?.name) return;
+    setState(() => _saving = true);
+    final error = await state.setVehicle(picked);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (!context.mounted ||
+        revision != state.sessionRevision ||
+        state.sessionRole == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (error != null) {
+      showToast(context, error, success: false);
+    } else {
       showToast(
         context,
         current == null
@@ -240,7 +316,7 @@ class VehicleScreen extends StatelessWidget {
         Builder(
           builder: (anchor) => AppCard(
             color: AppColors.cyanLight,
-            onTap: () => _choose(anchor),
+            onTap: _saving || _requesting ? null : () => _choose(anchor),
             child: Row(
               children: [
                 const AppIcon('car', size: 24),
@@ -253,18 +329,23 @@ class VehicleScreen extends StatelessWidget {
                       children: [...previous, ?current],
                     ),
                     child: Column(
-                      key: ValueKey(v?.name),
+                      key: ValueKey((v?.name, _saving)),
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           v?.name ?? 'Add your vehicle',
                           style: text.titleMedium,
                         ),
-                        Text(
-                          v == null
-                              ? 'Needed for range, compatible chargers and event route checks'
-                              : 'Tap to change',
-                          style: const TextStyle(fontSize: 12.5),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            _saving
+                                ? 'Saving vehicle…'
+                                : v == null
+                                ? 'Needed for range, compatible chargers and event route checks'
+                                : 'Tap to change',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
                         ),
                       ],
                     ),
@@ -383,14 +464,12 @@ class VehicleScreen extends StatelessWidget {
                     me.verification == VerificationStatus.rejected) ...[
                   const SizedBox(height: 12),
                   AppButton(
-                    label: 'Submit proof of ownership',
+                    label: 'Request verification',
                     icon: 'document',
                     kind: AppButtonKind.cyan,
                     small: true,
-                    onTap: () {
-                      state.submitVerification();
-                      showToast(context, 'Proof submitted for review.');
-                    },
+                    busy: _requesting,
+                    onTap: _saving ? null : _requestVerification,
                   ),
                   const SizedBox(height: 8),
                   Text(

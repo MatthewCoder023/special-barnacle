@@ -722,6 +722,9 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
   final _public = TextEditingController(text: '35.00');
   final _fuel = TextEditingController(text: '60.00');
   final _kmPerLiter = TextEditingController(text: '12');
+  final _edited = <TextEditingController>{};
+
+  void _edit(TextEditingController field) => setState(() => _edited.add(field));
 
   @override
   void dispose() {
@@ -731,9 +734,9 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
     super.dispose();
   }
 
-  double _num(TextEditingController c, double fallback) {
-    final v = double.tryParse(c.text.trim());
-    return v == null || v <= 0 ? fallback : v;
+  double? _rate(TextEditingController field) {
+    final value = double.tryParse(field.text.trim());
+    return value != null && value.isFinite && value > 0 ? value : null;
   }
 
   @override
@@ -742,23 +745,51 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
     final v = state.me.vehicle;
     final kwhPerKm = v?.kwhPerKm ?? 0.16;
     final hybrid = v?.hasEngine ?? false;
-    final result = CostRules.compare(
-      monthlyKm: _monthlyKm,
-      kwhPerKm: kwhPerKm,
-      homeRate: _num(_home, 15.55),
-      publicRate: _num(_public, 35),
-      fuelPrice: _num(_fuel, 60),
-      fuelKmPerLiter: _num(_kmPerLiter, 12),
-      electricShare: hybrid ? _share / 100 : 1,
-    );
-    final rows = [
-      ('Home charging', result.home),
-      ('Public charging', result.public),
-      ('Fuel only', result.fuel),
+    final home = _rate(_home);
+    final public = _rate(_public);
+    final fuel = _rate(_fuel);
+    final efficiency = _rate(_kmPerLiter);
+    final samples = [
+      if (!_edited.contains(_home)) 'home rate',
+      if (!_edited.contains(_public)) 'public rate',
+      if (!_edited.contains(_fuel)) 'fuel price',
+      if (!_edited.contains(_kmPerLiter)) 'fuel economy',
     ];
-    final cheapest = rows.indexWhere(
-      (r) => r.$2 == rows.map((x) => x.$2).reduce((a, b) => a < b ? a : b),
-    );
+    final invalid = [
+      if (home == null) 'home rate',
+      if (public == null) 'public rate',
+      if (fuel == null) 'fuel price',
+      if (efficiency == null) 'fuel economy',
+    ];
+    final result =
+        home == null || public == null || fuel == null || efficiency == null
+        ? null
+        : CostRules.compare(
+            monthlyKm: _monthlyKm,
+            kwhPerKm: kwhPerKm,
+            homeRate: home,
+            publicRate: public,
+            fuelPrice: fuel,
+            fuelKmPerLiter: efficiency,
+            electricShare: hybrid ? _share / 100 : 1,
+          );
+    final rows = [
+      ('Home charging', result?.home),
+      ('Public charging', result?.public),
+      ('Fuel only', result?.fuel),
+    ];
+    // Use the same whole-peso precision as the labels when comparing costs.
+    // An extreme pasted value may overflow during multiplication or division.
+    const exactWholePesoLimit = 1 << 53;
+    final amounts = rows.map((r) => r.$2).whereType<double>().toList();
+    final valid =
+        amounts.length == rows.length &&
+        amounts.every((n) => n.isFinite && n > 0 && n < exactWholePesoLimit);
+    final highest = valid ? amounts.reduce((a, b) => a > b ? a : b) : null;
+    final lowest = valid
+        ? amounts.reduce((a, b) => a < b ? a : b).round()
+        : null;
+    final tie = valid && amounts.where((n) => n.round() == lowest).length > 1;
     final text = Theme.of(context).textTheme;
 
     return DetailScaffold(
@@ -781,17 +812,22 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
                         children: [
-                          Expanded(child: Text(r.$1)),
-                          if (i == cheapest) ...[
-                            const Tag('Lowest', tone: Tone.success),
-                            const SizedBox(width: 8),
-                          ],
+                          Text(r.$1),
+                          if (valid && r.$2!.round() == lowest)
+                            Tag(
+                              tie ? 'Tied lowest' : 'Lowest',
+                              tone: Tone.success,
+                            ),
                           Text(
-                            peso(r.$2),
+                            valid ? peso(r.$2!) : '—',
                             style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 16,
@@ -811,13 +847,9 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                                 ? Duration.zero
                                 : AppMotion.of(context, AppMotion.fast),
                             curve: AppMotion.move,
-                            widthFactor:
-                                (r.$2 /
-                                        rows
-                                            .map((x) => x.$2)
-                                            .reduce((a, b) => a > b ? a : b))
-                                    .clamp(0.02, 1.0)
-                                    .toDouble(),
+                            widthFactor: highest == null
+                                ? 0
+                                : (r.$2! / highest).clamp(0.02, 1.0).toDouble(),
                             heightFactor: 1,
                             child: Container(
                               color: i == 2 ? AppColors.teal : AppColors.cyan,
@@ -827,7 +859,9 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '₱${(r.$2 / _monthlyKm).toStringAsFixed(2)} per km',
+                        valid
+                            ? '₱${(r.$2! / _monthlyKm).toStringAsFixed(2)} per km'
+                            : '— per km',
                         style: text.bodySmall,
                       ),
                     ],
@@ -873,7 +907,7 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => _edit(_home),
               ),
             ),
             const SizedBox(width: 12),
@@ -884,7 +918,7 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => _edit(_public),
               ),
             ),
           ],
@@ -898,7 +932,7 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => _edit(_fuel),
               ),
             ),
             const SizedBox(width: 12),
@@ -909,13 +943,30 @@ class _CostComparisonScreenState extends State<CostComparisonScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => _edit(_kmPerLiter),
               ),
             ),
           ],
         ),
-        const NoticeBox(
-          'Defaults are sample values. Enter the rate on your own electricity bill and the fuel price you pay. Results are estimates.',
+        Semantics(
+          liveRegion: !valid,
+          child: AppValueTransition(
+            value: valid,
+            alignment: Alignment.centerLeft,
+            child: valid
+                ? NoticeBox(
+                    samples.isEmpty
+                        ? 'Estimates use your rates and fuel economy.'
+                        : 'Sample inputs include ${samples.join(', ')}. Enter your own values for a closer estimate.',
+                  )
+                : NoticeBox(
+                    invalid.isEmpty
+                        ? 'Check the amounts. The result is outside the supported range.'
+                        : 'Enter a number greater than zero for ${invalid.join(', ')}.',
+                    tone: Tone.warning,
+                    icon: 'alert',
+                  ),
+          ),
         ),
       ],
     );

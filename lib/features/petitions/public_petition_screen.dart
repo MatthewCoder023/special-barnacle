@@ -45,6 +45,8 @@ class _PublicPetitionScreenState extends State<PublicPetitionScreen>
   late final Petitions _service;
   late final (int, String?) _viewer;
   PublicPetition? _item;
+  // Retain a confirmed write across failed reads. Retry only reloads totals.
+  String? _confirmation;
   String? _error;
   bool _busy = false;
 
@@ -84,6 +86,7 @@ class _PublicPetitionScreenState extends State<PublicPetitionScreen>
       final page = await _service.directory(target: widget.id);
       if (!_active) return;
       _item = page.firstOrNull;
+      _confirmation = null;
       widget.onChanged?.call(_item);
     } on RemoteException catch (e) {
       if (!_active) return;
@@ -108,14 +111,16 @@ class _PublicPetitionScreenState extends State<PublicPetitionScreen>
     setState(() => _busy = true);
     try {
       await _service.respond(p, action, groupId: groupId, outcome: outcome);
-      _notify(switch (action) {
+      if (!_active) return;
+      _confirmation = switch (action) {
         PublicPetitionAction.support => 'Support recorded',
         PublicPetitionAction.withdraw => 'Support withdrawn',
         PublicPetitionAction.endorse => 'Group endorsement recorded',
         PublicPetitionAction.revoke => 'Group endorsement withdrawn',
         PublicPetitionAction.close => 'Petition closed',
         _ => 'Saved',
-      });
+      };
+      _notify(_confirmation!);
     } on RemoteException catch (e) {
       _notify(e.message, success: false);
     } finally {
@@ -279,10 +284,12 @@ class _PublicPetitionScreenState extends State<PublicPetitionScreen>
           else ...[
             EmptyState(
               icon: 'document',
-              title: _error == null
-                  ? 'Petition unavailable'
-                  : 'Could not load petition',
-              message: _error,
+              title:
+                  _confirmation ??
+                  (_error == null
+                      ? 'Petition unavailable'
+                      : 'Could not load petition'),
+              message: _confirmation == null ? _error : 'Could not refresh this petition. Retry to load the latest details.',
             ),
             AppButton(label: 'Retry', kind: AppButtonKind.soft, onTap: _load),
           ],

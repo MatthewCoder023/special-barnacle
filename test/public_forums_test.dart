@@ -271,6 +271,35 @@ void main() {
     },
   );
 
+  testWidgets('clearing a combined filter makes one unfiltered request', (
+    tester,
+  ) async {
+    final store = await useRemote();
+    await open(tester);
+    await tap(tester, find.text('All topics'));
+    await tap(tester, find.text('Charging').last);
+    await tap(tester, find.text('Unanswered'));
+    await tester.enterText(find.byType(TextField), 'pasig');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final before = store.forumSearches.length;
+    expect(store.forumSearches.last, (
+      search: 'pasig',
+      category: ForumCategory.charging,
+      unanswered: true,
+    ));
+    await tap(tester, find.text('Clear filters'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.forumSearches, hasLength(before + 1));
+    expect(store.forumSearches.last, (
+      search: '',
+      category: null,
+      unanswered: false,
+    ));
+    expect(find.text('All topics'), findsOneWidget);
+    expect(find.text('Clear filters'), findsNothing);
+  });
+
   testWidgets('publish a question, reply, return and switch back to groups', (
     tester,
   ) async {

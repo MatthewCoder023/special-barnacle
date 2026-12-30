@@ -1011,20 +1011,19 @@ class AppState extends ChangeNotifier implements NavigationSource {
     notifyListeners();
   }
 
-  void setVehicle(Vehicle vehicle) {
-    if (vehicle.id != me.vehicle?.id) _closePilot();
-    if (me.vehicle?.name != vehicle.name) {
-      me.verification = VerificationStatus.none;
+  Future<String?> setVehicle(Vehicle vehicle) {
+    if (remote != null && vehicle.id == null) {
+      return Future.value('Choose a vehicle from the current catalog.');
     }
-    me.vehicle = vehicle;
-    unawaited(_restoreBattery());
-    // The server resets verification when the vehicle changes.
-    final id = vehicle.id;
-    final userId = me.id;
-    if (id != null) {
-      _push((r) => r.update('profiles', {'vehicle_id': id}, {'id': userId}));
-    }
-    notifyListeners();
+    return _saveProfileFields({'vehicle_id': vehicle.id}, (user) {
+      if (vehicle.id != user.vehicle?.id) _closePilot();
+      if (vehicle.id != user.vehicle?.id ||
+          user.vehicle?.name != vehicle.name) {
+        user.verification = VerificationStatus.none;
+      }
+      user.vehicle = vehicle;
+      unawaited(_restoreBattery());
+    });
   }
 
   // ───────────────────────────────── Lookups ─────────────────────────────────
@@ -1452,13 +1451,48 @@ class AppState extends ChangeNotifier implements NavigationSource {
     notifyListeners();
   }
 
-  /// Saves the user's display name, optional username and city. Returns a
-  /// message when the username cannot be used, or null once saved.
-  String? updateProfile({
+  // Serialize account edits with existing writes. A profile may have been
+  // replaced by a concurrent refresh, so apply to the current record only.
+  Future<String?> _saveProfileFields(
+    Map<String, dynamic> fields,
+    void Function(AppUser) apply,
+  ) {
+    const expired = 'Your account changed. Reopen this screen.';
+    if (sessionRole == null) return Future.value(expired);
+    final store = remote;
+    if (store == null) {
+      apply(me);
+      notifyListeners();
+      return Future.value();
+    }
+    final revision = _sessionRevision;
+    final viewer = me.id;
+    final result = _writes.then<String?>((_) async {
+      if (!_sameSession(revision, viewer)) return expired;
+      try {
+        await store.update('profiles', fields, {'id': viewer});
+      } on RemoteException catch (e) {
+        return e.message;
+      } catch (_) {
+        return 'Could not save your change. Try again.';
+      }
+      if (!_sameSession(revision, viewer)) return expired;
+      if (_refreshing != null) await _refreshing;
+      if (!_sameSession(revision, viewer)) return expired;
+      apply(me);
+      notifyListeners();
+      return null;
+    });
+    _writes = result.then<void>((_) {});
+    return result;
+  }
+
+  /// Returns a validation or write error, or null after confirmation.
+  Future<String?> updateProfile({
     required String name,
     required String region,
     String? username,
-  }) {
+  }) async {
     final handle = username?.trim().toLowerCase() ?? '';
     if (handle.isNotEmpty) {
       if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(handle)) {
@@ -1468,15 +1502,16 @@ class AppState extends ChangeNotifier implements NavigationSource {
         return 'That username is taken.';
       }
     }
-    me
-      ..name = name
-      ..region = region
-      ..username = handle.isEmpty ? null : handle;
-    final userId = me.id;
-    final row = {'name': name, 'region': region, 'username': me.username};
-    _push((r) => r.update('profiles', row, {'id': userId}));
-    notifyListeners();
-    return null;
+    final normalized = handle.isEmpty ? null : handle;
+    return _saveProfileFields(
+      {'name': name, 'region': region, 'username': normalized},
+      (user) {
+        user
+          ..name = name
+          ..region = region
+          ..username = normalized;
+      },
+    );
   }
 
   /// Sets the profile photo from image [bytes]. With a backend the image is
@@ -1492,12 +1527,19 @@ class AppState extends ChangeNotifier implements NavigationSource {
     } else {
       final url = await store.uploadAvatar(bytes, contentType);
       if (!_sameSession(revision, viewer)) return;
-      me
-        ..avatarUrl = url
-        ..avatarBytes = null;
-      _push((r) => r.update('profiles', {'avatar_url': url}, {'id': viewer}));
+      await _saveAvatarUrl(url);
+      return;
     }
     notifyListeners();
+  }
+
+  Future<void> _saveAvatarUrl(String? url) async {
+    final error = await _saveProfileFields({'avatar_url': url}, (user) {
+      user
+        ..avatarUrl = url
+        ..avatarBytes = null;
+    });
+    if (error != null) throw RemoteException(error);
   }
 
   Future<void> removeAvatar() async {
@@ -1505,12 +1547,7 @@ class AppState extends ChangeNotifier implements NavigationSource {
     final viewer = me.id;
     final revision = _sessionRevision;
     await remote?.removeAvatar();
-    if (!_sameSession(revision, viewer)) return;
-    me
-      ..avatarUrl = null
-      ..avatarBytes = null;
-    _push((r) => r.update('profiles', {'avatar_url': null}, {'id': viewer}));
-    notifyListeners();
+    if (_sameSession(revision, viewer)) await _saveAvatarUrl(null);
   }
 
   /// Changes the password after checking the current one. Throws
@@ -1619,14 +1656,9 @@ class AppState extends ChangeNotifier implements NavigationSource {
     notifyListeners();
   }
 
-  void submitVerification() {
-    me.verification = VerificationStatus.pending;
-    final userId = me.id;
-    _push(
-      (r) => r.update('profiles', {'verification': 'pending'}, {'id': userId}),
-    );
-    notifyListeners();
-  }
+  Future<String?> submitVerification() => _saveProfileFields({
+    'verification': 'pending',
+  }, (user) => user.verification = VerificationStatus.pending);
 
   // ─────────────── M2 Community Engagement & Governance ───────────────
 

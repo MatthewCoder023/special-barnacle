@@ -156,6 +156,37 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets(
+      'upload, send and receipt reflect separate confirmations',
+      (tester) async {
+        await open(tester);
+        await tap(tester, 'Attach photo');
+        final upload = store.writeDelay = Completer<void>();
+        await tester.tap(button('Send message'));
+        await tester.pump();
+        expect(find.text('Uploading photo…'), findsOneWidget);
+        expect(find.bySemanticsLabel('Photo sent'), findsNothing);
+        expect(button('Send message'), findsNothing);
+        final send = store.writeDelay = Completer<void>();
+        upload.complete();
+        await tester.pumpAndSettle();
+        expect(store.photos, hasLength(1));
+        expect(store.messages, isEmpty);
+        expect(find.text('Sending photo…'), findsOneWidget);
+        expect(find.bySemanticsLabel('Photo sent'), findsNothing);
+        send.complete();
+        await tester.pumpAndSettle();
+        expect(store.messages, hasLength(1));
+        expect(find.bySemanticsLabel('Photo sent'), findsOneWidget);
+        expect(find.byType(ChatPhoto), findsOneWidget);
+        expect(button('Send message'), findsOneWidget);
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+
     testWidgets('retry retrieves a missing photo without resending it', (
       tester,
     ) async {
